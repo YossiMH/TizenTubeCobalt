@@ -1,2 +1,0 @@
-93e66cfd2cb91894480e415a0b7f23d9c85eb6184dd01102537f1d69dac86912  dist/TizenTube-Liked-Subs-arm.apk
-4641f0ba9fafe1178d5b7dd3fc509577c291c1a05c6bd75da6c2915a0e4cc0be  dist/TizenTube-Liked-Subs-arm64.apk
