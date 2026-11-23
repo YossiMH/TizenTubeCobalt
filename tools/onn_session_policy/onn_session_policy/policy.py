@@ -6,6 +6,7 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from .native_protocol import OBSERVER_MAX_AGE_MS
+from .diagnostic_recovery import DiagnosticRecoveryGrant, authorized as diagnostic_authorized
 
 
 STATUS_MAX_AGE_MS = 5_000
@@ -156,6 +157,15 @@ class SchoolBanner:
     candidate_video_id: str = ""
     scheduled_admission: bool = False
     pipeline_diagnostic: bool = False
+    diagnostic_alarm_wall_ms: int = -1
+    diagnostic_run_id: str | None = None
+
+
+@dataclass(frozen=True)
+class MorningStatus:
+    run_id: str | None
+    phase: str
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -168,6 +178,7 @@ class Snapshot:
     session_mode: SessionMode = SessionMode.SCHEDULED
     startup_authentication: StartupGrant | None = None
     school_banner: SchoolBanner | None = None
+    morning_status: MorningStatus | None = None
 
 
 @dataclass(frozen=True)
@@ -234,6 +245,7 @@ class PolicyState:
     recovery_storage: RecoveryStorage = RecoveryStorage.READY
     recovery_generation: int = 0
     recovery_proof_generation: int = 0
+    diagnostic_grant: DiagnosticRecoveryGrant | None = None
 
 
 def _integer(value, label, minimum=0):
@@ -277,6 +289,7 @@ def parse_status(value):
     if phase in (Phase.ACTIVE, Phase.PHONE_PAUSED) and (not session.id or not session.video_id):
         raise ValueError("live session missing identity")
     banner = None
+    morning = None
     raw_banner = value.get("school_banner")
     if raw_banner is not None:
         if not isinstance(raw_banner, dict):
@@ -284,6 +297,13 @@ def parse_status(value):
         banner_phase = raw_banner.get("phase", "inactive")
         if banner_phase not in ("inactive", "starting", "waiting", "active", "awaiting_observer", "dismissed", "expired", "skipped"):
             raise ValueError("invalid school banner phase")
+        morning_id = _text(raw_banner.get("run_id"), "morning status run", 128)
+        if morning_id and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", morning_id) is None:
+            raise ValueError("invalid morning status run")
+        morning_reason = _text(raw_banner.get("reason", "not_started"), "morning status reason", 64)
+        if morning_reason is None or re.fullmatch(r"[a-z][a-z0-9_]{0,63}", morning_reason) is None:
+            raise ValueError("invalid morning status reason")
+        morning = MorningStatus(morning_id, banner_phase, morning_reason)
         diagnostic = raw_banner.get("diagnostic", False)
         if type(diagnostic) is not bool:
             raise ValueError("invalid school banner diagnostic")
@@ -312,8 +332,11 @@ def parse_status(value):
                 raise ValueError("invalid starting identity")
             if not diagnostic and banner_phase != "starting" and not fallback_banner and not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
                 raise ValueError("invalid banner video")
+            diagnostic_alarm = _integer(raw_banner.get("diagnostic_alarm_wall_ms", -1), "diagnostic alarm", -1)
+            diagnostic_run = _text(raw_banner.get("diagnostic_run_id"), "diagnostic run", 128)
             banner = SchoolBanner(banner_phase, run_id, video_id, expiry, diagnostic,
-                                  started, work_end, fallback, candidate, admitted, pipeline)
+                                  started, work_end, fallback, candidate, admitted, pipeline,
+                                  diagnostic_alarm, diagnostic_run)
             if banner_phase == "starting":
                 if type(raw_banner.get("protection_ready")) is not bool or raw_banner.get("overlay_visible") is not False:
                     raise ValueError("unproven starting window")
@@ -342,7 +365,7 @@ def parse_status(value):
     return Snapshot(session, _text(value.get("foreground_package"), "foreground_package"),
                     _text(value.get("native_lease_status", "unknown"), "native_lease_status") or "unknown",
                     authentication, Rollout(value.get("rollout", "prepared")),
-                    SessionMode(value.get("session_mode", "scheduled")), grant, banner)
+                    SessionMode(value.get("session_mode", "scheduled")), grant, banner, morning)
 
 
 def parse_native_key(line):
@@ -443,8 +466,9 @@ def suspend_recovery(state, wall_ms, reason):
                    recovery_generation=state.recovery_generation + 1)
 
 
-def automatic_recovery_allowed(state):
-    return state.recovery_hold is None and state.recovery_storage == RecoveryStorage.READY
+def automatic_recovery_allowed(state, now_ms=None, wall_ms=None, run_id=None):
+    return (state.recovery_storage == RecoveryStorage.READY
+            and (state.recovery_hold is None or diagnostic_authorized(state, now_ms, wall_ms, run_id)))
 
 
 def recovery_handoff_allowed(state, now_ms, wall_ms, request_generation,
@@ -548,7 +572,7 @@ def startup_context_allowed(state, now_ms, wall_ms, run_id):
     if state.availability != Availability.LIVE or snapshot is None or not 0 <= now_ms - state.fetched_at_ms <= STATUS_MAX_AGE_MS:
         return False
     grant = snapshot.startup_authentication
-    return (automatic_recovery_allowed(state) and grant is not None and grant.run_id == run_id
+    return (automatic_recovery_allowed(state, now_ms, wall_ms, run_id) and grant is not None and grant.run_id == run_id
             and grant.state in (StartupGrantState.PENDING, StartupGrantState.CONSUMED)
             and grant.issued_wall_ms <= wall_ms + 1000 and wall_ms < grant.expires_at_ms
             and snapshot.rollout == Rollout.ENABLED
@@ -559,7 +583,8 @@ def startup_context_allowed(state, now_ms, wall_ms, run_id):
 
 def recovery_context_allowed(state, now_ms, wall_ms):
     session = live_session(state, now_ms, wall_ms)
-    return (automatic_recovery_allowed(state) and session is not None and session.phase in (Phase.ACTIVE, Phase.SCHOOL_BANNER, Phase.MORNING_STARTING) and state.intent == Intent.NONE
+    return (session is not None and automatic_recovery_allowed(state, now_ms, wall_ms, session.id)
+            and session.phase in (Phase.ACTIVE, Phase.SCHOOL_BANNER, Phase.MORNING_STARTING) and state.intent == Intent.NONE
             and state.snapshot.session_mode != SessionMode.TEST
             and (state.snapshot.rollout == Rollout.ENABLED or state.snapshot.session_mode == SessionMode.POWER_PROBE)
             and (state.snapshot.session_mode != SessionMode.POWER_PROBE or session.expires_at_ms - wall_ms <= 60_000)

@@ -90,3 +90,35 @@ observer is live with no grabs or recovery in progress. Actual handset presses,
 spoken voice and the next natural morning were not observed during this repair.
 See [repair and verification](recovery/lockout_20261123/README.md). Historical
 dated results above remain evidence of their respective deployments.
+
+## November 23 — Morning cancellation after a completed test
+
+The natural 07:00 run cancelled before selecting an episode. The prior bounded
+verification left a terminal TEST mode behind; the next signed STARTING admission
+was therefore dismissed as disabled. The installed Guard now retires terminal
+TEST/POWER_PROBE scope before scheduled synchronization and persists mode-only
+changes. Existing active/paused tests retain their finite scope.
+
+A real follow-up alarm then exposed a separate command-dispatch defect:
+`Android.admin` rejected the existing `morning_recover` command before Android
+received it. The one-entry correction is installed, with permanent regression
+coverage through the actual adapter's shell boundary. The successful subsequent
+signed alarm obtained complete history for 85 entries, selected an episode,
+confirmed advancing playback under the same finite physical restriction, and
+released it through the authenticated parent-policy path. All nine actual alarm
+checks and all 16 installed lifecycle/mode checks passed.
+
+| Work | Result |
+| --- | --- |
+| Plan and review | Existing plan extended; no Beads store created; independent source and installed-receipt review |
+| Actual Guard regression | Identical 92 checks: 38 failures on original APK, zero on correction; 24 additional expired-restore checks pass |
+| Controller diagnostic authority | Private, one-use signed-run grant with finite wall/monotonic limits and ordered native proofs; ordinary hold rules retained |
+| Controller verification | 143 tests pass on Onn before adapter addition; four new real-adapter cases pass; three native fixture environment errors resolved by corrected writable-TMPDIR invocation, all seven affected/new cases passing |
+| Actual signed alarm | First attempt's protected startup and later history failure retained; subsequent run passes all nine playback/release/restoration checks |
+| Final state | SCHEDULED/ENABLED, observer live, no grabs or recovery, diagnostic revoked, held bytes preserved, test video paused, normal November 24 07:00 alarm restored |
+
+The successful later run did not need foreground recovery. It proves working
+installed playback and cleanup; the adapter omission is separately established
+by the original behavior, regression and installed protected-receiver readback.
+See [repair and verification](recovery/morning_after_test_20261123/README.md).
+The next natural morning and actual handset actions remain future observations.
