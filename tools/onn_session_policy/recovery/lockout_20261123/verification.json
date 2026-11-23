@@ -1,0 +1,165 @@
+{
+  "schema": 1,
+  "date": "2026-11-23",
+  "scope": "Onn finite physical lockout across phone input lifecycle changes",
+  "result": "installed_and_verified",
+  "baseline": "a4bf94404c3263ec2b3c1ecae552b62321b54848",
+  "native_protocol": 4,
+  "native_sha256": "8cd74691ecdaae3f9591e8505e9cd469c4706bd3c82438f41014cf678122eeb1",
+  "installed_source_sha256": {
+    "onn_session_policy/controller.py": "688e51ff60451ec0e7726ecc9ba175d61baf7ce05e4044b9c3abd5d658d51d0f",
+    "onn_session_policy/policy.py": "ebbaaf815e802e0d149424992a92dd4f0187b2ebd205f8500139bff5c30160f8",
+    "onn_session_policy/adapters.py": "c88651b07d4b57b85f5c7c447131199ff637d145a029cac3e1818906ace38529",
+    "onn_session_policy/native_protocol.py": "5310d3b5971f6b89ee0aab2d51be33ea49d55fdb2fa5e4ab92524ec7372b35c8",
+    "onn_session_policy/recovery_state.py": "720631fe54c71c0ee8446331635a8195988294f6498432c4a6744d388b0fabb2",
+    "supervision/supervise.py": "1ed0648ac85b13ad04f3f67dc701d7223c4dedb6670a320adb9e84732431f7c6"
+  },
+  "test_results": {
+    "controller_host": {
+      "run": 115,
+      "passed": 114,
+      "skipped": 1,
+      "skip_reason": "Host AF_UNIX restriction"
+    },
+    "supervisor_host": {
+      "run": 9,
+      "passed": 7,
+      "skipped": 2,
+      "skip_reason": "Host AF_UNIX restriction"
+    },
+    "native_strict_build_and_policy_and_pipe_tests": "pass",
+    "native_sanitizers": {
+      "address": "pass",
+      "undefined_behavior": "pass",
+      "leak_detection": "unavailable under host ptrace; disabled"
+    },
+    "original_behavior": {
+      "zero_key_input_lifecycle": "Original released physical protection and stopped with result 37; repaired native kept the same finite protection and suspended recovery.",
+      "event_retention": "Original heartbeat rotation evicted the significant event; repaired independent journal retained it."
+    },
+    "controller_new_regressions": 21,
+    "controller_separate_pre_repair_behavioral_run": "not performed; source audit, independent review and permanent passing regressions recorded",
+    "controller_on_onn": {
+      "run": 115,
+      "passed": 115,
+      "skipped": 0
+    },
+    "supervisor_on_onn": {
+      "run": 9,
+      "passed": 9,
+      "skipped": 0
+    }
+  },
+  "installed_acceptance": {
+    "checks": [
+      {
+        "check": "no_existing_protected_episode",
+        "result": "pass"
+      },
+      {
+        "check": "no_existing_morning_window",
+        "result": "pass"
+      },
+      {
+        "check": "live_input_observer",
+        "result": "pass"
+      },
+      {
+        "check": "controller_idle",
+        "result": "pass"
+      },
+      {
+        "check": "bounded_session_admitted",
+        "result": "pass"
+      },
+      {
+        "check": "physical_grab_before_phone_attachment",
+        "result": "pass"
+      },
+      {
+        "check": "native_topology_generation_available",
+        "result": "pass"
+      },
+      {
+        "check": "owned_volume_bridge_does_not_advance_topology",
+        "result": "pass",
+        "initial_generation": 0,
+        "armed_generation": 0
+      },
+      {
+        "check": "physical_grab_survives_phone_attachment",
+        "result": "pass"
+      },
+      {
+        "check": "physical_grab_survives_phone_removal",
+        "result": "pass"
+      },
+      {
+        "check": "automatic_recovery_remains_suspended",
+        "result": "pass"
+      },
+      {
+        "check": "recovery_hold_private_and_bounded",
+        "result": "pass"
+      },
+      {
+        "check": "parent_policy_event_stops_session",
+        "result": "pass"
+      },
+      {
+        "check": "native_grab_released_after_parent_event",
+        "result": "pass"
+      },
+      {
+        "check": "no_physical_grabs_after_release",
+        "result": "pass"
+      }
+    ],
+    "result": "pass",
+    "physical_input_id": "3",
+    "topology_generations": [
+      0,
+      1,
+      3
+    ],
+    "same_authorization_remaining_ms_after_removal": 7934,
+    "android_keys_sent": 0,
+    "actual_handset_input_observed": false,
+    "synthetic_parent_policy_power_released": true
+  },
+  "native_device": {
+    "cases": [
+      {
+        "scenario": "lease_expiry",
+        "status": "passed"
+      },
+      {
+        "scenario": "stdin_eof",
+        "status": "passed"
+      },
+      {
+        "scenario": "sigterm",
+        "status": "passed"
+      }
+    ],
+    "fresh_post_exit_grab_release": "pass",
+    "volume_device_create_destroy_without_keys": "pass"
+  },
+  "final_readback": {
+    "source_and_native_hashes_match": true,
+    "observer_live": true,
+    "physical_grabs": [],
+    "recovery_in_progress": false,
+    "supervisor_starts": 1,
+    "boot_hook_unchanged": true,
+    "normal_alarm_unchanged": true,
+    "observed_sleep_and_media_state_preserved": true,
+    "journal_private_and_bounded": true
+  },
+  "review": "Independent static source review and installed receipt review passed.",
+  "limitations": [
+    "Exact action during the reported November 19/20 incident is not preserved.",
+    "Actual handset/physical-button/spoken-voice actions were not generated by this acceptance.",
+    "Next natural scheduled run was not observed in this repair."
+  ]
+}

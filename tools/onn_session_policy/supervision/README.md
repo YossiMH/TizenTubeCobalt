@@ -56,10 +56,16 @@ command is the appropriate way to end one session while retaining observation.
 ## Bounded diagnostics
 
 The private supervision state directory contains one lock, one live socket, a
-cached status snapshot, and at most three 64-KiB audit files: `service.jsonl`,
-`.1`, and `.2`, totaling at most 192 KiB. Audits run at most once per minute;
-other entries describe startup, exit, backoff, and existing controller events.
-Only a fixed list of diagnostic fields is retained. Unexpected child output is
+cached status snapshot, and two journals of at most three 64-KiB files each.
+`service.jsonl`, `.1`, and `.2` include the once-per-minute status audit.
+`events.jsonl`, `.1`, and `.2` retain startup, exit, backoff, session and input
+events without those routine audits. Each journal rotates independently, so
+routine heartbeats cannot discard a prior lockout failure. The total journal
+size is bounded at 384 KiB; a large volume of actual events can still rotate
+the oldest events. Both journals survive a normal supervisor restart.
+Only a fixed list of diagnostic fields is retained, including the session ID
+and native topology generation needed to correlate a lockout transition.
+Unexpected child output is
 recorded as a byte count, without its contents. Tokens, environment contents,
 HTTP bodies, and raw command output are not copied into logs. Cached status is
 explicitly labeled `cache`; `status` reads the live private socket.

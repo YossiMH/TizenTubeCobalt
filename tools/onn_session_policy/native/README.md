@@ -38,7 +38,7 @@ Send one complete line per command:
 | --- | --- |
 | `ARM <ttl_ms> <session_end_unix_ms>` | Grants 1–15000 ms of protection, bounded by the daily session end. |
 | `DISARM` | Immediately releases hardware input and clears the current session. |
-| `STATUS` | Returns current lease and volume-device status. |
+| `STATUS` | Returns lease, volume-device, watcher, topology generation and current phone-fd status. |
 | `DRAIN <nonce>` | Emits an ordered phone-input barrier for positive decimal nonce 1–2147483647. |
 | `QUIT` | Releases input and exits. |
 
@@ -50,7 +50,7 @@ deadline so a backward wall-clock change cannot extend it.
 
 JSON lines on stdout include:
 
-- `ready`: process PID, protocol version (2 with `DRAIN`) and maximum lease.
+- `ready`: process PID, protocol version 4 and maximum lease.
 - `device`: confirmed identity and source (`physical`, `phone`, `cec`, or
   `other_power`). `input_id` means the Linux `eventN` number, not Android's
   independently assigned InputDevice ID.
@@ -59,18 +59,50 @@ JSON lines on stdout include:
   `volume_forwarded`). All phone keys are observed and passed through.
 - `volume_ready`, `grabbed`, `released`, `lease`, `disarmed`, `error`, `stopped`:
   transitions for the controller to verify and record.
-- `drain`: integer `nonce` and `result` (`clear`, `busy`, or `unavailable`),
-  following all phone-key records read for that barrier.
+- `recovery_suspended`: increasing integer `topology_generation`, the affected
+  `input_id`, and an allowlisted lifecycle reason. This precedes subsequent
+  keys or proofs and suspends automatic recovery for the current run.
+- `status`: `input_watch: "healthy"`, `topology` (`settled` or `pending`),
+  `topology_generation`, and `phone_inputs` containing the currently open,
+  verified phone `eventN` numbers, alongside the lease and volume state.
+- `drain`: integer `nonce`, `result` (`clear`, `busy`, or `unavailable`), and
+  `topology_generation`, following all phone-key records read for that barrier.
+
+Protocol 4 separates physical input protection from recovery authority. A
+phone node appearing or disappearing, or a short-lived unidentified input
+node, increments the topology generation and emits `recovery_suspended`.
+The existing physical grabs and finite lease remain in effect. A pending
+identity suspends recovery immediately, before Android finishes applying node
+permissions. Readable queued keys from a disappearing phone are delivered after
+the suspension and before closing its fd, so positively observed parent input
+still takes precedence. The controller must persist the recovery suspension
+through the current run; a later settled watcher cannot erase it.
+
+A healthy watcher with no connected phone can continue proving physical input
+monitoring, but cannot authorize automatic recovery. Watch loss, input overflow,
+unexpected fd/read failures, protocol loss and output backpressure still stop
+the helper and release its grabs. A protocol-3 producer retains the old terminal
+behavior on phone topology loss. A protocol-4 consumer without a recovery
+suspension handler fails safely instead of continuing recovery.
+
+The helper's own volume bridge is identified from `UI_GET_SYSNAME` on its owned
+uinput fd and the exact corresponding sysfs event link. This allows Android's
+normal permission-setting delay without suspending recovery for the helper's
+own device. A missing or mismatched identity receives no exemption. The actual
+physical grab still waits for the existing exact evdev bridge identity and its
+settling interval.
 
 Before a power-recovery decision, send `STATUS` then `DRAIN <nonce>` in one
 pipe write. The controller must process every preceding event and await the
 matching marker. `DRAIN` reads each currently known, verified phone descriptor
 using the normal bounded input reader (at most four batches of 32 records per
 device), then polls those descriptors with a zero timeout. An unread backlog
-returns `busy`; no phone, disappearance, EOF, or a poll error returns
-`unavailable`. Terminal input loss or output backpressure may end the helper
-without a marker. None of those outcomes authorizes recovery. An older helper
-without protocol version 2 cannot provide this barrier.
+returns `busy`; no phone, pending topology, a changed generation, disappearance,
+EOF, or a poll error returns `unavailable`. Terminal input loss or output
+backpressure may end the helper without a marker. None of those outcomes
+authorizes recovery. The consumer accepts only the implemented protocol-3 and
+protocol-4 barrier formats. With protocol 4, the generation must remain unchanged
+from before the request through the solicited `STATUS` and matching `DRAIN`.
 
 `clear` describes the known descriptors at that instant. It does not promise
 that no later key or newly connected device will arrive. Recheck the controller
@@ -86,9 +118,9 @@ Discovery repeats so Linux node renumbering and reconnection are handled.
 
 The helper waits for a volume device and for released physical keys before
 grabbing. Hardware volume presses maintain paired down/up events, including
-overlapping presses from identical devices. Disconnect, disarm, expiry, EOF,
-signal, input overflow, volume failure, and output backpressure release the
-grab. Kernel file descriptor cleanup releases it after forced termination.
+overlapping presses from identical devices. Physical device disconnect, disarm,
+expiry, controller EOF, signal, input overflow, volume failure, and output
+backpressure release the grab. Kernel file descriptor cleanup releases it after forced termination.
 The single-instance lock prevents competing guard processes.
 
 `--probe` performs one immediate physical grab/release and a volume virtual-device
@@ -105,7 +137,10 @@ phone/unknown input bypass. They run on host GCC and on the actual Onn clang.
 polling, and an actual stdout pipe. It verifies queued power keys precede the
 barrier, bounded backlogs cannot acknowledge clear, every known phone is read,
 missing/disconnected/overflowed sources deny recovery, nonce validation, and
-safe handling of a closed device from an older poll snapshot. These tests make
+safe handling of a closed device from an older poll snapshot. Real inotify
+create/delete events verify that finite physical protection survives lifecycle
+gaps, queued parent keys retain ordering, pending identity suspends immediately,
+and genuine watcher/input failures remain terminal. These tests make
 no writes to actual input devices and perform no device grabs.
 
 For cross-language reader tests, the same test executable accepts
@@ -114,6 +149,14 @@ with one queued power key; stdin goes through the production command reader,
 parser, input reader, and output writer. `STATUS`, `DRAIN <nonce>`, and `QUIT`
 therefore exercise actual C protocol output rather than a substitute peer. The
 fixture remains disarmed, creates no volume device, and exits within ten seconds.
+
+`--topology-protocol-stream` adds a real inotify lifecycle gap and queued Home
+key to an anonymous-pipe fixture carrying a finite lease. The Python
+`test_topology_continuity.py` consumer verifies the suspension callback arrives
+before keys and new watcher proof, rejects a generation-changing barrier, and
+retains the physical lease state. These fixtures establish protocol behavior;
+real-device validation separately checks kernel grabs and the owned bridge's
+sysfs identity.
 
 The real-device checks require explicit coordination with the main controller:
 

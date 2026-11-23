@@ -18,6 +18,8 @@ VOLUME_CODES = frozenset((113, 114, 115))
 POWER_CODES = frozenset((116, 142))  # Linux KEY_POWER, KEY_SLEEP.
 PHONE_GRACE_MS = 8_000
 PHONE_EVIDENCE_MAX_AGE_MS = 3_000
+RECOVERY_SUSPENSION_REASONS = frozenset(("phone_device_added", "phone_device_removed",
+    "input_node_transient", "input_node_unclassified", "topology_generation_advanced", "controller_restart"))
 
 
 class Phase(str, Enum):
@@ -120,6 +122,18 @@ class FaultFence(str, Enum):
 
 
 @dataclass(frozen=True)
+class RecoveryHold:
+    run_id: str | None
+    since_wall_ms: int
+    reason: str
+
+
+class RecoveryStorage(str, Enum):
+    READY = "ready"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True)
 class Session:
     id: str | None
     video_id: str | None
@@ -216,6 +230,10 @@ class PolicyState:
     blocked_session_id: str | None = None
     recovery_times_ms: tuple[int, ...] = ()
     cooldown_until_ms: int = 0
+    recovery_hold: RecoveryHold | None = None
+    recovery_storage: RecoveryStorage = RecoveryStorage.READY
+    recovery_generation: int = 0
+    recovery_proof_generation: int = 0
 
 
 def _integer(value, label, minimum=0):
@@ -407,7 +425,59 @@ def mark_phone_posted(state, generation):
 
 
 def observer_proven(state, now_ms):
-    return replace(state, observer=Observer.LIVE, observer_at_ms=now_ms)
+    return replace(state, observer=Observer.LIVE, observer_at_ms=now_ms,
+                   recovery_proof_generation=state.recovery_generation)
+
+
+def suspend_recovery(state, wall_ms, reason):
+    """A topology gap withdraws recovery authority, independently of physical blocking."""
+    if reason not in RECOVERY_SUSPENSION_REASONS:
+        raise ValueError("invalid recovery suspension reason")
+    _integer(wall_ms, "recovery suspension time")
+    previous = state.recovery_hold
+    identity = state.snapshot.session.id if state.snapshot else None
+    if identity is None and previous is not None:
+        identity = previous.run_id
+    since = max(wall_ms, previous.since_wall_ms if previous is not None else 0)
+    return replace(state, recovery_hold=RecoveryHold(identity, since, reason),
+                   recovery_generation=state.recovery_generation + 1)
+
+
+def automatic_recovery_allowed(state):
+    return state.recovery_hold is None and state.recovery_storage == RecoveryStorage.READY
+
+
+def recovery_handoff_allowed(state, now_ms, wall_ms, request_generation,
+                             observer_generation, request_posted_generation,
+                             request_recovery_generation):
+    """Only a distinct, newly admitted scheduled run can retire a durable hold.
+
+    Callers must durably retire the record before publishing a cleared state.
+    A status read or a new observer process cannot itself restore old authority.
+    """
+    hold = state.recovery_hold
+    session = live_session(state, now_ms, wall_ms)
+    snapshot = state.snapshot
+    banner = snapshot.school_banner if snapshot else None
+    return (hold is not None and state.recovery_storage == RecoveryStorage.READY
+            and session is not None and session.id is not None
+            and session.id != hold.run_id and session.id != state.blocked_session_id
+            and session.phase in (Phase.MORNING_STARTING, Phase.ACTIVE, Phase.PHONE_PAUSED, Phase.SCHOOL_BANNER)
+            and snapshot.rollout == Rollout.ENABLED and snapshot.session_mode == SessionMode.SCHEDULED
+            and banner is not None and banner.scheduled_admission
+            and not banner.diagnostic and not banner.pipeline_diagnostic
+            and banner.phase in ("starting", "waiting", "active") and banner.run_id == session.id
+            and hold.since_wall_ms < banner.started_at_ms <= wall_ms + 1000
+            and banner.started_at_ms > state.phone_key_wall_ms and wall_ms < banner.expires_at_ms
+            and state.intent == Intent.NONE and now_ms >= state.phone_grace_until_ms
+            and state.posted_generation >= state.phone_generation
+            and request_generation >= state.phone_generation
+            and request_posted_generation is not None
+            and request_posted_generation >= state.phone_generation
+            and observer_generation is not None and observer_generation == state.observer_generation
+            and request_recovery_generation == state.recovery_generation
+            and state.recovery_proof_generation == state.recovery_generation
+            and observer_fresh(state, now_ms) and state.fault_fence == FaultFence.CLEAR)
 
 
 def observer_fresh(state, now_ms):
@@ -478,7 +548,7 @@ def startup_context_allowed(state, now_ms, wall_ms, run_id):
     if state.availability != Availability.LIVE or snapshot is None or not 0 <= now_ms - state.fetched_at_ms <= STATUS_MAX_AGE_MS:
         return False
     grant = snapshot.startup_authentication
-    return (grant is not None and grant.run_id == run_id
+    return (automatic_recovery_allowed(state) and grant is not None and grant.run_id == run_id
             and grant.state in (StartupGrantState.PENDING, StartupGrantState.CONSUMED)
             and grant.issued_wall_ms <= wall_ms + 1000 and wall_ms < grant.expires_at_ms
             and snapshot.rollout == Rollout.ENABLED
@@ -489,7 +559,7 @@ def startup_context_allowed(state, now_ms, wall_ms, run_id):
 
 def recovery_context_allowed(state, now_ms, wall_ms):
     session = live_session(state, now_ms, wall_ms)
-    return (session is not None and session.phase in (Phase.ACTIVE, Phase.SCHOOL_BANNER, Phase.MORNING_STARTING) and state.intent == Intent.NONE
+    return (automatic_recovery_allowed(state) and session is not None and session.phase in (Phase.ACTIVE, Phase.SCHOOL_BANNER, Phase.MORNING_STARTING) and state.intent == Intent.NONE
             and state.snapshot.session_mode != SessionMode.TEST
             and (state.snapshot.rollout == Rollout.ENABLED or state.snapshot.session_mode == SessionMode.POWER_PROBE)
             and (state.snapshot.session_mode != SessionMode.POWER_PROBE or session.expires_at_ms - wall_ms <= 60_000)
