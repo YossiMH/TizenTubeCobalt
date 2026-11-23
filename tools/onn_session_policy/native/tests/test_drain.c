@@ -92,16 +92,22 @@ static void test_transient_phone_node_prevents_clear_barrier(void) {
     apply_command(&r, "DRAIN 121");
     char text[OUTPUT_SIZE + 1];
     output(&r, text);
-    assert(r.topology_phase == TOPOLOGY_LOST && r.phase == RUN_STOP);
-    assert(strstr(text, "\"operation\":\"input_topology\""));
+    assert(r.topology_phase == TOPOLOGY_WATCHING && r.phase == RUN_CONTINUE);
+    assert(r.topology_generation == 1);
+    assert(strstr(text, "\"kind\":\"recovery_suspended\""));
     assert(strstr(text, "\"result\":\"clear\"") == NULL);
     assert(close(writer) == 0);
     close_readers(&r);
 }
 
-static void test_topology_loss_precedes_status(void) {
+static void test_lifecycle_gap_precedes_status_and_preserves_finite_grab(void) {
     Runtime r = fresh_runtime();
     int writer = add_pipe(&r, 0, SOURCE_PHONE);
+    int physical_writer = add_pipe(&r, 1, SOURCE_PHYSICAL);
+    r.devices[1].grab = GRAB_ACTIVE;
+    r.lease = lease_arm((Lease){0}, clock_ms(CLOCK_BOOTTIME), clock_ms(CLOCK_REALTIME),
+                        12000, clock_ms(CLOCK_REALTIME) + 30000);
+    Lease original = r.lease;
     char path[256];
     assert(snprintf(path, sizeof(path), "%s/event19", topology_directory) < (int)sizeof(path));
     int transient = open(path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
@@ -111,9 +117,19 @@ static void test_topology_loss_precedes_status(void) {
     apply_command(&r, "STATUS");
     char text[OUTPUT_SIZE + 1];
     output(&r, text);
-    assert(r.topology_phase == TOPOLOGY_LOST && r.phase == RUN_STOP);
-    assert(strstr(text, "\"kind\":\"status\"") == NULL);
+    assert(r.topology_phase == TOPOLOGY_WATCHING && r.phase == RUN_CONTINUE);
+    const char *gap = strstr(text, "\"kind\":\"recovery_suspended\"");
+    const char *status = strstr(text, "\"kind\":\"status\"");
+    assert(gap && status && gap < status);
+    assert(strstr(text, "\"input_watch\":\"healthy\""));
+    assert(strstr(text, "\"phone_inputs\":[40]"));
+    assert(strstr(text, "\"kind\":\"released\"") == NULL);
+    assert(r.devices[1].grab == GRAB_ACTIVE);
+    assert(memcmp(&r.lease, &original, sizeof(original)) == 0);
+    assert(lease_tick(r.lease, original.heartbeat_deadline_ms,
+                      original.session_epoch_ms - 1).phase == LEASE_DISARMED);
     assert(close(writer) == 0);
+    assert(close(physical_writer) == 0);
     close_readers(&r);
 }
 
@@ -150,6 +166,103 @@ static void test_removed_watch_denies_barrier(void) {
     assert(mkdir(topology_directory, 0700) == 0);
 }
 
+static void test_known_phone_removal_preserves_other_phone_and_physical_grab(void) {
+    char path[256];
+    assert(snprintf(path, sizeof(path), "%s/event40", topology_directory) < (int)sizeof(path));
+    int node = open(path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    assert(node >= 0 && close(node) == 0);
+    Runtime r = fresh_runtime();
+    int phone_writer = add_pipe(&r, 0, SOURCE_PHONE);
+    int second_writer = add_pipe(&r, 1, SOURCE_PHONE);
+    int physical_writer = add_pipe(&r, 2, SOURCE_PHYSICAL);
+    r.devices[2].grab = GRAB_ACTIVE;
+    r.lease = lease_arm((Lease){0}, clock_ms(CLOCK_BOOTTIME), clock_ms(CLOCK_REALTIME),
+                        12000, clock_ms(CLOCK_REALTIME) + 30000);
+    Lease original = r.lease;
+    remember_topology_node(&r, 40, SOURCE_PHONE);
+    enqueue(phone_writer, EV_KEY, KEY_POWER, 1);
+    assert(unlink(path) == 0);
+    apply_command(&r, "DRAIN 124");
+    char text[OUTPUT_SIZE + 1];
+    output(&r, text);
+    const char *gap = strstr(text, "\"reason\":\"phone_device_removed\"");
+    const char *key = strstr(text, "\"code\":116,\"value\":1");
+    const char *drain = strstr(text, "\"nonce\":124,\"result\":\"unavailable\"");
+    assert(gap && key && drain && gap < key && key < drain);
+    assert(r.phase == RUN_CONTINUE && r.topology_generation == 1);
+    assert(r.devices[2].grab == GRAB_ACTIVE && memcmp(&r.lease, &original, sizeof(original)) == 0);
+    assert(strstr(text, "\"kind\":\"released\"") == NULL);
+    assert(close(phone_writer) == 0 && close(second_writer) == 0 && close(physical_writer) == 0);
+    close_readers(&r);
+}
+
+static void test_no_phone_still_reports_watcher_health_without_recovery_authority(void) {
+    Runtime r = fresh_runtime();
+    apply_command(&r, "STATUS");
+    apply_command(&r, "DRAIN 125");
+    char text[OUTPUT_SIZE + 1];
+    output(&r, text);
+    assert(strstr(text, "\"input_watch\":\"healthy\""));
+    assert(strstr(text, "\"phone_inputs\":[]"));
+    assert(strstr(text, "\"nonce\":125,\"result\":\"unavailable\""));
+    assert(r.phase == RUN_CONTINUE);
+    close_readers(&r);
+}
+
+static void test_broken_reader_is_hard_failure(void) {
+    Runtime r = fresh_runtime();
+    int writer = add_pipe(&r, 0, SOURCE_PHONE);
+    int broken = r.devices[0].fd;
+    assert(close(broken) == 0);
+    read_device(&r, 0);
+    char text[OUTPUT_SIZE + 1];
+    output(&r, text);
+    assert(r.phase == RUN_STOP && r.result == 39);
+    assert(strstr(text, "\"operation\":\"input_read\""));
+    assert(strstr(text, "\"kind\":\"recovery_suspended\"") == NULL);
+    r.devices[0].phase = SLOT_EMPTY;
+    assert(close(writer) == 0);
+    close_readers(&r);
+}
+
+static void test_pending_identity_suspends_before_retry_without_lease_change(void) {
+    Runtime r = fresh_runtime();
+    r.topology_pending[0] = (PendingNode){230, GAP_NOT_REPORTED};
+    r.topology_pending_count = 1;
+    r.topology_pending_deadline_ms = clock_ms(CLOCK_BOOTTIME) + 2000;
+    r.lease = lease_arm((Lease){0}, clock_ms(CLOCK_BOOTTIME), clock_ms(CLOCK_REALTIME),
+                        12000, clock_ms(CLOCK_REALTIME) + 30000);
+    Lease original = r.lease;
+    resolve_topology(&r);  /* Real open() observes the not-yet-readable node. */
+    char text[OUTPUT_SIZE + 1];
+    output(&r, text);
+    assert(r.phase == RUN_CONTINUE && r.topology_phase == TOPOLOGY_PENDING);
+    assert(r.topology_generation == 1 && r.topology_pending_count == 1);
+    assert(strstr(text, "\"reason\":\"input_node_unclassified\""));
+    assert(memcmp(&r.lease, &original, sizeof(original)) == 0);
+    resolve_topology(&r);
+    output(&r, text);
+    assert(r.topology_generation == 1 && text[0] == '\0');
+    apply_command(&r, "STATUS");
+    output(&r, text);
+    assert(strstr(text, "\"topology\":\"pending\""));
+    assert(strstr(text, "\"input_watch\":\"healthy\""));
+    close_readers(&r);
+}
+
+static void test_owned_volume_bridge_sysfs_binding_is_exact(void) {
+    assert(own_bridge_link_matches("input12", 9, "../../devices/virtual/input/input12/event9"));
+    assert(!own_bridge_link_matches("input13", 9, "../../devices/virtual/input/input12/event9"));
+    assert(!own_bridge_link_matches("input12", 10, "../../devices/virtual/input/input12/event9"));
+    assert(!own_bridge_link_matches("input12", 9, "../../devices/virtual/input/input12/event9/extra"));
+    assert(!own_bridge_link_matches("input12", 9, "../../devices/platform/input/input12/event9"));
+    assert(!own_bridge_link_matches("input12/../input13", 9, "../../devices/virtual/input/input13/event9"));
+    assert(!own_bridge_link_matches("input012", 9, "../../devices/virtual/input/input012/event9"));
+    Runtime r = fresh_runtime();
+    assert(!own_bridge_node(&r, 9));  /* No still-owned uinput fd, no exemption. */
+    close_readers(&r);
+}
+
 static void test_queued_power_precedes_marker(void) {
     Runtime r = fresh_runtime();
     int writer = add_pipe(&r, 0, classify_device("virtual-remote", 6, 0x18d1, 0x0100));
@@ -164,7 +277,7 @@ static void test_queued_power_precedes_marker(void) {
     const char *status = strstr(text, "\"kind\":\"status\"");
     const char *down = strstr(text, "\"code\":116,\"value\":1,\"action\":\"observed\"");
     const char *up = strstr(text, "\"code\":116,\"value\":0,\"action\":\"observed\"");
-    const char *marker = strstr(text, "{\"kind\":\"drain\",\"nonce\":42,\"result\":\"clear\"}");
+    const char *marker = strstr(text, "{\"kind\":\"drain\",\"nonce\":42,\"result\":\"clear\",\"topology_generation\":0}");
     assert(status && down && up && marker);
     assert(status < down && down < up && up < marker);
     assert(strstr(marker + 1, "\"kind\":\"key\"") == NULL);
@@ -179,7 +292,7 @@ static void test_empty_phone_is_clear(void) {
     apply_command(&r, "DRAIN 2147483647");
     char text[OUTPUT_SIZE + 1];
     output(&r, text);
-    assert(strcmp(text, "{\"kind\":\"drain\",\"nonce\":2147483647,\"result\":\"clear\"}\n") == 0);
+    assert(strcmp(text, "{\"kind\":\"drain\",\"nonce\":2147483647,\"result\":\"clear\",\"topology_generation\":0}\n") == 0);
     assert(close(writer) == 0);
     close_readers(&r);
 }
@@ -192,11 +305,11 @@ static void test_backlog_is_busy_until_next_barrier(void) {
     apply_command(&r, "DRAIN 51");
     char text[OUTPUT_SIZE + 1];
     output(&r, text);
-    assert(strcmp(text, "{\"kind\":\"drain\",\"nonce\":51,\"result\":\"busy\"}\n") == 0);
+    assert(strcmp(text, "{\"kind\":\"drain\",\"nonce\":51,\"result\":\"busy\",\"topology_generation\":0}\n") == 0);
     apply_command(&r, "DRAIN 52");
     output(&r, text);
     const char *power = strstr(text, "\"code\":116,\"value\":1");
-    const char *marker = strstr(text, "{\"kind\":\"drain\",\"nonce\":52,\"result\":\"clear\"}");
+    const char *marker = strstr(text, "{\"kind\":\"drain\",\"nonce\":52,\"result\":\"clear\",\"topology_generation\":0}");
     assert(power && marker && power < marker);
     assert(close(writer) == 0);
     close_readers(&r);
@@ -213,7 +326,7 @@ static void test_every_phone_is_drained(void) {
     output(&r, text);
     const char *navigation = strstr(text, "\"code\":108,\"value\":1");
     const char *power = strstr(text, "\"code\":116,\"value\":1");
-    const char *marker = strstr(text, "{\"kind\":\"drain\",\"nonce\":60,\"result\":\"clear\"}");
+    const char *marker = strstr(text, "{\"kind\":\"drain\",\"nonce\":60,\"result\":\"clear\",\"topology_generation\":0}");
     assert(navigation && power && marker && navigation < marker && power < marker);
     assert(close(first) == 0);
     assert(close(last) == 0);
@@ -229,7 +342,7 @@ static void test_unclassified_source_cannot_supply_barrier(void) {
     apply_command(&r, "DRAIN 70");
     char text[OUTPUT_SIZE + 1];
     output(&r, text);
-    assert(strcmp(text, "{\"kind\":\"drain\",\"nonce\":70,\"result\":\"unavailable\"}\n") == 0);
+    assert(strcmp(text, "{\"kind\":\"drain\",\"nonce\":70,\"result\":\"unavailable\",\"topology_generation\":0}\n") == 0);
     struct input_event event;
     assert(read(r.devices[0].fd, &event, sizeof(event)) == (ssize_t)sizeof(event));
     assert(event.code == KEY_POWER);
@@ -247,7 +360,7 @@ static void test_disconnected_phone_denies_even_with_other_phone(void) {
     char text[OUTPUT_SIZE + 1];
     output(&r, text);
     const char *power = strstr(text, "\"code\":116,\"value\":1");
-    const char *marker = strstr(text, "{\"kind\":\"drain\",\"nonce\":80,\"result\":\"unavailable\"}");
+    const char *marker = strstr(text, "{\"kind\":\"drain\",\"nonce\":80,\"result\":\"unavailable\",\"topology_generation\":1}");
     assert(power && marker && power < marker);
     assert(r.devices[0].phase == SLOT_EMPTY);
     assert(close(second) == 0);
@@ -262,7 +375,7 @@ static void test_hangup_at_batch_limit_is_unavailable(void) {
     apply_command(&r, "DRAIN 90");
     char text[OUTPUT_SIZE + 1];
     output(&r, text);
-    assert(strstr(text, "{\"kind\":\"drain\",\"nonce\":90,\"result\":\"unavailable\"}"));
+    assert(strstr(text, "{\"kind\":\"drain\",\"nonce\":90,\"result\":\"unavailable\",\"topology_generation\":0}"));
     close_readers(&r);
 }
 
@@ -356,6 +469,52 @@ static int protocol_stream(void) {
     return r.result;
 }
 
+/* Protocol-4 consumer integration: a real inotify lifecycle change occurs
+ * between the baseline STATUS and a later STATUS/DRAIN batch. The replacement
+ * stream then contains a positive parent Home key. */
+static int topology_protocol_stream(void) {
+    Runtime r = fresh_runtime();
+    int phone_writer = add_pipe(&r, 0, SOURCE_PHONE);
+    int physical_writer = add_pipe(&r, 1, SOURCE_PHYSICAL);
+    r.devices[0].input_id = 7;
+    r.devices[1].input_id = 8;
+    r.devices[1].grab = GRAB_ACTIVE;
+    r.lease = lease_arm((Lease){0}, clock_ms(CLOCK_BOOTTIME), clock_ms(CLOCK_REALTIME),
+                        12000, clock_ms(CLOCK_REALTIME) + 30000);
+    int flags = fcntl(STDIN_FILENO, F_GETFL);
+    assert(flags >= 0 && fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) == 0);
+    flags = fcntl(STDOUT_FILENO, F_GETFL);
+    assert(flags >= 0 && fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK) == 0);
+    emit(&r, "{\"kind\":\"ready\",\"version\":4,\"mode\":\"controlled\",\"pid\":%ld,\"max_lease_ms\":15000}", (long)getpid());
+    emit(&r, "{\"kind\":\"device\",\"source\":\"phone\",\"input_id\":7,\"name\":\"virtual-remote\",\"bus\":6,\"vendor\":6353,\"product\":256}");
+    emit(&r, "{\"kind\":\"grabbed\",\"source\":\"physical\",\"input_id\":8}");
+    unsigned batches = 0;
+    int64_t deadline = clock_ms(CLOCK_MONOTONIC) + 10000;
+    while (r.phase == RUN_CONTINUE && clock_ms(CLOCK_MONOTONIC) < deadline) {
+        flush_output(&r);
+        struct pollfd commands = {STDIN_FILENO, POLLIN, 0};
+        int result = poll(&commands, 1, 1000);
+        if (result < 0 && errno != EINTR) { r.result = 90; break; }
+        if ((commands.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0) {
+            if (++batches == 2) {
+                char path[256];
+                assert(snprintf(path, sizeof(path), "%s/event19", topology_directory) < (int)sizeof(path));
+                int transient = open(path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+                assert(transient >= 0 && close(transient) == 0 && unlink(path) == 0);
+                enqueue(phone_writer, EV_KEY, KEY_HOME, 1);
+            }
+            read_commands(&r);
+        }
+    }
+    if (r.phase != RUN_STOP && r.result == 0) r.result = 91;
+    r.phase = RUN_STOP;
+    emit(&r, "{\"kind\":\"stopped\",\"result\":%d}", r.result);
+    flush_output(&r);
+    assert(close(phone_writer) == 0 && close(physical_writer) == 0);
+    close_readers(&r);
+    return r.result;
+}
+
 int main(int argc, char **argv) {
     const char *temporary = getenv("TMPDIR");
     if (temporary == NULL || temporary[0] == '\0') temporary = "/tmp";
@@ -364,6 +523,11 @@ int main(int argc, char **argv) {
     assert(mkdtemp(topology_directory) != NULL);
     if (argc == 2 && strcmp(argv[1], "--protocol-stream") == 0) {
         int result = protocol_stream();
+        assert(rmdir(topology_directory) == 0);
+        return result;
+    }
+    if (argc == 2 && strcmp(argv[1], "--topology-protocol-stream") == 0) {
+        int result = topology_protocol_stream();
         assert(rmdir(topology_directory) == 0);
         return result;
     }
@@ -379,10 +543,15 @@ int main(int argc, char **argv) {
     test_closed_poll_slot_does_not_consume_controller_stdin();
     test_invalid_nonces_fail_open_without_marker();
     test_transient_phone_node_prevents_clear_barrier();
-    test_topology_loss_precedes_status();
+    test_lifecycle_gap_precedes_status_and_preserves_finite_grab();
     test_unrelated_directory_entry_preserves_proof();
     test_removed_watch_denies_barrier();
+    test_known_phone_removal_preserves_other_phone_and_physical_grab();
+    test_no_phone_still_reports_watcher_health_without_recovery_authority();
+    test_broken_reader_is_hard_failure();
+    test_pending_identity_suspends_before_retry_without_lease_change();
+    test_owned_volume_bridge_sysfs_binding_is_exact();
     assert(rmdir(topology_directory) == 0);
-    puts("PASS: real-pipe DRAIN ordering and real-inotify transient input history, loss, status/barrier ordering");
+    puts("PASS: real-pipe DRAIN ordering; phone lifecycle suspends recovery while finite physical protection survives; genuine watch/input loss releases");
     return 0;
 }

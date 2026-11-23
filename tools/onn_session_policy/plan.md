@@ -53,3 +53,40 @@ The physical input identity is bus 5, vendor 0x0957, product 0x0031, name `Onn-R
 ## Required continuation if authentication stays unavailable
 
 UNBLOCK_CONDITION: normal owner entry of the Google TV profile PIN. Complete all independent source, compile, review, pure-policy and non-interactive device checks first. App playback/language acceptance and unattended PIN entry remain unverified until that condition is met.
+
+## November 23 — Input lifecycle lockout repair
+
+The reported November 19/20 bypass has a confirmed software mechanism: an input
+node appearing or disappearing with no keys made protocol 3 release physical
+protection and terminally cancel the morning. Retained later logs show this
+path; the exact action on the reported day is not retained. The separate
+account-selection failure does not by itself invalidate the existing STARTING
+protection and did not justify an APK change.
+
+Protocol 4 now preserves the existing finite physical restriction through phone
+lifecycle changes and separately suspends automatic recovery for that run.
+Observed parent keys and volume exceptions remain. Real monitor/pipe/read loss
+and lease expiry still release. A private bounded recovery hold survives restart;
+only a distinct later signed scheduled morning with fresh settled proof and
+ordered parent-input checks can clear it. A separate bounded event journal
+retains significant events independently of minute audits.
+
+| Work | Result |
+| --- | --- |
+| Diagnosis and plan review | Complete; existing plan extended without creating a new Beads store |
+| Native behavioral baseline and repair | Same real-inotify zero-key test fails original and passes repair; strict C, real-pipe and sanitizer checks pass |
+| Controller and persistence | 21 new regressions plus source review; review-found failed-write/restart hole corrected; no separate controller pre-repair behavioral run claimed |
+| Event retention | Original writer fails event-retention check; repair passes; nine actual-Termux supervision tests pass |
+| Coherent integration | 115 controller tests pass on Onn with zero skips; host has one Unix-socket environment skip |
+| Independent source and device review | PASS for exact frozen files, native build and installed receipts |
+| Installation | Hash-verified modules, supervisor and versioned native binary installed; only native config path changed |
+| Actual device acceptance | 15 checks pass: physical grab survives zero-key attach/remove, own bridge does not advance topology, synthetic authenticated parent Power releases |
+| Release and restoration | Actual lease expiry, EOF and SIGTERM release pass; fresh probe passes; sleep/media state, boot hook and ordinary 07:00 alarm preserved |
+| Records and publication | Detailed correction, exact hashes and verification are retained in recovery/lockout_20261123/; private continuation tracks final publication and owned-worktree cleanup |
+
+The unchanged twelve-second test authorization still had 7,934 ms remaining
+after phone removal; actual input event3 remained grabbed throughout. The final
+observer is live with no grabs or recovery in progress. Actual handset presses,
+spoken voice and the next natural morning were not observed during this repair.
+See [repair and verification](recovery/lockout_20261123/README.md). Historical
+dated results above remain evidence of their respective deployments.

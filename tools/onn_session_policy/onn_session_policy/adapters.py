@@ -12,7 +12,7 @@ import stat
 from .policy import parse_native_key, parse_status
 from .native_protocol import (LeasePhase, MonitorFault, MonitorPhase, MonitorState, Proof,
     event as monitor_event, observer_live as monitor_live, requested, started,
-    status_due, watchdog)
+    status_due, watchdog, recovery_ready)
 
 
 MAX_HTTP_BODY = 65_536
@@ -54,13 +54,13 @@ def native_error_diagnostics(value):
     result = {}
     operation = value.get("operation")
     if operation in ("input_topology", "grab", "discover", "input_overflow",
-                     "volume_write", "volume_create", "volume_ready_timeout"):
+                     "volume_write", "volume_create", "volume_ready_timeout", "input_read", "input_poll"):
         result["operation"] = operation
     reason = value.get("reason")
     if operation == "input_topology" and reason in (
             "device_capacity", "device_created_without_observed_history",
             "watch_read_failed", "watch_record_invalid", "watch_history_lost",
-            "phone_removed_or_unclassified_transient", "watch_backlog"):
+            "phone_removed_or_unclassified_transient", "watch_backlog", "generation_exhausted"):
         result["reason"] = reason
     number = value.get("errno")
     if type(number) is int and 1 <= number <= 4095:
@@ -250,12 +250,14 @@ class Android:
 
 class NativeGuard:
     """Persistent passive observer; only finite ARM commands grab hardware."""
-    def __init__(self, android, path, on_key, on_fault, on_health=None, on_proof=None):
+    def __init__(self, android, path, on_key, on_fault, on_health=None, on_proof=None,
+                 on_recovery_suspended=None):
         if not re.fullmatch(r"/[A-Za-z0-9_./-]+", path):
             raise AdapterError("invalid_native_path")
         self.android, self.path = android, path
         self.on_key, self.on_fault = on_key, on_fault
         self.on_health, self.on_proof = on_health, on_proof
+        self.on_recovery_suspended = on_recovery_suspended
         self._health = NativeHealth.STOPPED
         self.phase = GuardPhase.STOPPED
         self.monitor = MonitorState()
@@ -334,13 +336,15 @@ class NativeGuard:
         async with self._barrier_lock:
             deadline = asyncio.get_running_loop().time() + timeout
             waiter = None
+            expected_generation = None
             try:
                 while True:
                     async with self._lock:
-                        if (self.phase != GuardPhase.RUNNING or not monitor_live(self.monitor, self._now())
+                        if (self.phase != GuardPhase.RUNNING or not recovery_ready(self.monitor, self._now())
                                 or self._drain_capability != DrainCapability.SUPPORTED):
                             return False
                         if self.monitor.request_ms is None:
+                            expected_generation = self.monitor.topology_generation if self.monitor.protocol_version == 4 else None
                             self._drain_nonce = self._drain_nonce % 2_147_483_647 + 1
                             waiter = asyncio.get_running_loop().create_future()
                             self._drain_waiter = (self._drain_nonce, waiter)
@@ -351,9 +355,10 @@ class NativeGuard:
                     remaining = deadline - asyncio.get_running_loop().time()
                     await asyncio.wait_for(self._status_processed.wait(), max(0, remaining))
                 remaining = deadline - asyncio.get_running_loop().time()
-                result = await asyncio.wait_for(asyncio.shield(waiter), max(0, remaining))
+                result, generation = await asyncio.wait_for(asyncio.shield(waiter), max(0, remaining))
                 return (result == "clear" and self.monitor.request_ms is None
-                        and self.phase == GuardPhase.RUNNING and monitor_live(self.monitor, self._now()))
+                        and (expected_generation is None or generation == expected_generation == self.monitor.topology_generation)
+                        and self.phase == GuardPhase.RUNNING and recovery_ready(self.monitor, self._now()))
             except asyncio.TimeoutError:
                 self.phase = GuardPhase.FAILED
                 await self.on_fault("native_recovery_barrier_timeout")
@@ -388,7 +393,17 @@ class NativeGuard:
             self.phase = GuardPhase.FAILED
             await self._set_health(NativeHealth.UNAVAILABLE)
             await self.on_fault(result.fault.value)
-        elif result.proof == Proof.NATIVE_STATUS and self.on_proof is not None:
+            return
+        if result.recovery_suspension is not None:
+            if self.on_recovery_suspended is None:
+                # A protocol-4 producer needs a consumer that can fence recovery.
+                # Never silently keep a legacy consumer's recovery authority.
+                self.phase = GuardPhase.FAILED
+                await self._set_health(NativeHealth.UNAVAILABLE)
+                await self.on_fault("native_recovery_suspension_unhandled")
+                return
+            await self.on_recovery_suspended(self.monitor.topology_generation, result.recovery_suspension)
+        if result.proof == Proof.NATIVE_STATUS and self.on_proof is not None:
             health = NativeHealth.PHYSICAL_GRABBED if self.monitor.physical_grabs and self.monitor.lease == LeasePhase.ARMED else NativeHealth.MONITORING
             await self._set_health(health)
             await self.on_proof(health, self.monitor.response_ms)
@@ -410,7 +425,7 @@ class NativeGuard:
                     continue
                 if isinstance(value, dict) and value.get("kind") == "ready":
                     version = value.get("version")
-                    self._drain_capability = DrainCapability.SUPPORTED if type(version) is int and version >= 3 else DrainCapability.UNSUPPORTED
+                    self._drain_capability = DrainCapability.SUPPORTED if type(version) is int and version in (3, 4) else DrainCapability.UNSUPPORTED
                 if isinstance(value, dict) and value.get("kind") == "error":
                     self.last_error = native_error_diagnostics(value)
                 await self._apply_monitor_result(monitor_event(self.monitor, value, self._now()))
@@ -419,7 +434,10 @@ class NativeGuard:
                 if isinstance(value, dict) and value.get("kind") == "drain" and self._drain_waiter is not None:
                     nonce, future = self._drain_waiter
                     if type(value.get("nonce")) is int and value["nonce"] == nonce and not future.done():
-                        future.set_result(value.get("result", "unavailable"))
+                        generation = value.get("topology_generation") if self.monitor.protocol_version == 4 else None
+                        if self.monitor.protocol_version == 4 and (type(generation) is not int or not 0 <= generation <= 2**32 - 1):
+                            raise AdapterError("native_drain_generation_invalid")
+                        future.set_result((value.get("result", "unavailable"), generation))
                 if self.phase != GuardPhase.RUNNING:
                     return
             if self._process is process and self.phase == GuardPhase.RUNNING:
@@ -448,7 +466,7 @@ class NativeGuard:
         if self._drain_waiter is not None:
             _, future = self._drain_waiter
             if not future.done():
-                future.set_result("unavailable")
+                future.set_result(("unavailable", None))
         self.phase = GuardPhase.STOPPED
         if process is not None:
             if process.returncode is None:

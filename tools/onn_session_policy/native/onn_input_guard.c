@@ -28,10 +28,14 @@
 
 typedef enum { SLOT_EMPTY, SLOT_OPEN } SlotPhase;
 typedef enum { BRIDGE_ABSENT, BRIDGE_STARTING, BRIDGE_READY } BridgePhase;
+typedef enum { BRIDGE_IDENTITY_UNKNOWN, BRIDGE_IDENTITY_SYSFS } BridgeIdentity;
 typedef enum { RUN_CONTINUE, RUN_STOP } RunPhase;
 typedef enum { MODE_CONTROLLED, MODE_OBSERVE } RunMode;
 typedef enum { DRAIN_CLEAR, DRAIN_BUSY, DRAIN_UNAVAILABLE } DrainResult;
 typedef enum { TOPOLOGY_UNWATCHED, TOPOLOGY_WATCHING, TOPOLOGY_PENDING, TOPOLOGY_LOST } TopologyPhase;
+typedef enum { GAP_NOT_REPORTED, GAP_REPORTED } GapReport;
+typedef enum { DISCOVERY_INITIAL, DISCOVERY_COMPLETE } DiscoveryPhase;
+typedef struct { unsigned input_id; GapReport gap; } PendingNode;
 
 typedef struct {
     SlotPhase phase;
@@ -42,6 +46,7 @@ typedef struct {
     char name[80];
     char path[80];
     uint64_t inode;
+    GapReport topology_gap;
 } Device;
 
 typedef struct {
@@ -56,12 +61,16 @@ typedef struct {
     VolumeState volume;
     BridgePhase bridge_phase;
     int bridge_fd;
+    BridgeIdentity bridge_identity;
+    char bridge_sysname[32];
     int signal_fd;
     int lock_fd;
     int topology_fd;
     int topology_watch;
     TopologyPhase topology_phase;
-    unsigned topology_pending[MAX_DEVICES];
+    uint32_t topology_generation;
+    DiscoveryPhase discovery_phase;
+    PendingNode topology_pending[MAX_DEVICES];
     unsigned topology_pending_count;
     int64_t topology_pending_deadline_ms;
     TopologyNode topology_nodes[MAX_DEVICES];
@@ -79,6 +88,8 @@ typedef struct {
 } Runtime;
 
 static void check_topology(Runtime *r);
+static void read_device(Runtime *r, unsigned slot);
+static void close_device(Runtime *r, unsigned slot, const char *reason);
 
 static int64_t clock_ms(clockid_t which) {
     struct timespec now;
@@ -160,6 +171,43 @@ static int bridge_create(void) {
     return fd;
 }
 
+static int valid_bridge_sysname(const char *name) {
+    unsigned id;
+    char extra, canonical[32];
+    if (sscanf(name, "input%u%c", &id, &extra) != 1) return 0;
+    int count = snprintf(canonical, sizeof(canonical), "input%u", id);
+    return count > 0 && (size_t)count < sizeof(canonical) && strcmp(name, canonical) == 0;
+}
+
+static void capture_bridge_identity(Runtime *r) {
+    r->bridge_identity = BRIDGE_IDENTITY_UNKNOWN;
+    memset(r->bridge_sysname, 0, sizeof(r->bridge_sysname));
+    if (r->bridge_fd >= 0 &&
+            ioctl(r->bridge_fd, UI_GET_SYSNAME(sizeof(r->bridge_sysname) - 1), r->bridge_sysname) >= 0
+            && valid_bridge_sysname(r->bridge_sysname))
+        r->bridge_identity = BRIDGE_IDENTITY_SYSFS;
+}
+
+static int own_bridge_link_matches(const char *sysname, unsigned input_id, const char *target) {
+    char expected[128];
+    if (!valid_bridge_sysname(sysname)) return 0;
+    int count = snprintf(expected, sizeof(expected), "../../devices/virtual/input/%s/event%u",
+                         sysname, input_id);
+    return count > 0 && (size_t)count < sizeof(expected) && strcmp(expected, target) == 0;
+}
+
+static int own_bridge_node(Runtime *r, unsigned input_id) {
+    if (r->bridge_fd < 0 || r->bridge_phase == BRIDGE_ABSENT
+            || r->bridge_identity != BRIDGE_IDENTITY_SYSFS) return 0;
+    char path[80], target[256];
+    int count = snprintf(path, sizeof(path), "/sys/class/input/event%u", input_id);
+    if (count <= 0 || (size_t)count >= sizeof(path)) return 0;
+    ssize_t size = readlink(path, target, sizeof(target) - 1);
+    if (size < 0 || (size_t)size >= sizeof(target) - 1) return 0;
+    target[size] = '\0';
+    return own_bridge_link_matches(r->bridge_sysname, input_id, target);
+}
+
 static void bridge_destroy(Runtime *r) {
     if (r->bridge_fd >= 0) {
         (void)ioctl(r->bridge_fd, UI_DEV_DESTROY);
@@ -167,6 +215,8 @@ static void bridge_destroy(Runtime *r) {
     }
     r->bridge_fd = -1;
     r->bridge_phase = BRIDGE_ABSENT;
+    r->bridge_identity = BRIDGE_IDENTITY_UNKNOWN;
+    r->bridge_sysname[0] = '\0';
 }
 
 static void release_volume(Runtime *r, VolumeRelease release) {
@@ -205,6 +255,31 @@ static void lose_topology(Runtime *r, const char *reason) {
     r->result = 37;
 }
 
+/* A device lifecycle gap does not grant the physical handset control. Keep
+ * the existing finite lease, but report loss of recovery continuity before any
+ * later key, STATUS or DRAIN. The controller latches this generation for the
+ * current run and must not reverse an unobserved parent action. */
+static void suspend_recovery(Runtime *r, unsigned input_id, const char *reason) {
+    if (r->phase == RUN_STOP) return;
+    if (r->topology_generation == UINT32_MAX) {
+        lose_topology(r, "generation_exhausted");
+        return;
+    }
+    ++r->topology_generation;
+    emit(r, "{\"kind\":\"recovery_suspended\",\"topology_generation\":%" PRIu32
+            ",\"input_id\":%u,\"reason\":\"%s\"}",
+            r->topology_generation, input_id, reason);
+    r->next_discovery_ms = 0;
+}
+
+static void forget_pending_node(Runtime *r, unsigned input_id) {
+    unsigned kept = 0;
+    for (unsigned i = 0; i < r->topology_pending_count; ++i)
+        if (r->topology_pending[i].input_id != input_id)
+            r->topology_pending[kept++] = r->topology_pending[i];
+    r->topology_pending_count = kept;
+}
+
 /* The watch is installed before the initial snapshot. A connection can create,
  * use, and remove an evdev node between directory scans. Its queued notification
  * invalidates provenance even if no node remains to discover. */
@@ -236,7 +311,15 @@ static void remember_topology_node(Runtime *r, unsigned input_id, InputSource so
     r->topology_nodes[available] = (TopologyNode){SLOT_OPEN, input_id, source};
 }
 
-static int inspect_created_node(Runtime *r, unsigned input_id) {
+static int inspect_created_node(Runtime *r, unsigned input_id, GapReport gap) {
+    /* UI_GET_SYSNAME binds this exact kernel node to our still-owned uinput fd.
+     * Sysfs is ready before ueventd finishes /dev/input permissions. Merely
+     * expecting a bridge or seeing a similarly named remote is not proof. */
+    if (own_bridge_node(r, input_id)) {
+        remember_topology_node(r, input_id, SOURCE_BRIDGE);
+        r->next_discovery_ms = 0;
+        return 1;
+    }
     char path[256], name[80];
     if (snprintf(path, sizeof(path), "%s/event%u", r->input_directory, input_id) >= (int)sizeof(path))
         return 0;
@@ -249,7 +332,8 @@ static int inspect_created_node(Runtime *r, unsigned input_id) {
     (void)close(fd);
     if (result < 0) return 0;
     InputSource source = classify_device(name, id.bustype, id.vendor, id.product);
-    if (source == SOURCE_PHONE) return 0;
+    if (source == SOURCE_PHONE && gap == GAP_NOT_REPORTED)
+        suspend_recovery(r, input_id, "phone_device_added");
     /* Assistant's separately identified virtual-search keyboard never receives
      * a phone override merely because its input device has appeared. */
     remember_topology_node(r, input_id, source);
@@ -260,17 +344,31 @@ static int inspect_created_node(Runtime *r, unsigned input_id) {
 static void resolve_topology(Runtime *r) {
     unsigned pending = 0;
     for (unsigned i = 0; i < r->topology_pending_count; ++i) {
-        unsigned input_id = r->topology_pending[i];
-        int classified = inspect_created_node(r, input_id);
+        PendingNode node = r->topology_pending[i];
+        unsigned input_id = node.input_id;
+        int classified = inspect_created_node(r, input_id, node.gap);
         if (classified == 1) continue;
         /* Android may apply a new node's permissions asynchronously.
-         * No STATUS or DRAIN proof is issued during this bounded interval. */
+         * Watcher STATUS remains live; no recovery proof is issued while pending. */
         if (classified < 0 && clock_ms(CLOCK_BOOTTIME) < r->topology_pending_deadline_ms) {
-            r->topology_pending[pending++] = input_id;
+            /* A pending identity is already uncertain: cancel in-flight recovery
+             * immediately, even when Android has not applied node permissions.
+             * Only a positively identified volume bridge is exempt. */
+            if (node.gap == GAP_NOT_REPORTED) {
+                suspend_recovery(r, input_id, "input_node_unclassified");
+                if (r->phase == RUN_STOP) return;
+                node.gap = GAP_REPORTED;
+            }
+            r->topology_pending[pending++] = node;
             continue;
         }
-        lose_topology(r, "device_created_without_observed_history");
-        return;
+        /* A short-lived or unreadable new node may have carried parent input.
+         * It suspends automatic recovery, not the already-authorized physical
+         * restriction. A broken watch or lost kernel queue remains terminal. */
+        if (node.gap == GAP_NOT_REPORTED)
+            suspend_recovery(r, input_id, classified < 0 ? "input_node_transient" : "input_node_unclassified");
+        if (r->phase == RUN_STOP) return;
+        remember_topology_node(r, input_id, SOURCE_OTHER);
     }
     r->topology_pending_count = pending;
     r->topology_phase = pending == 0 ? TOPOLOGY_WATCHING : TOPOLOGY_PENDING;
@@ -310,9 +408,20 @@ static void check_topology(Runtime *r) {
                         if (node->phase == SLOT_OPEN && node->input_id == input_id) { known = i; break; }
                     }
                     if (known == MAX_DEVICES || r->topology_nodes[known].source == SOURCE_PHONE) {
-                        lose_topology(r, "phone_removed_or_unclassified_transient"); return;
+                        suspend_recovery(r, input_id, known == MAX_DEVICES
+                                ? "input_node_transient" : "phone_device_removed");
+                        if (r->phase == RUN_STOP) return;
+                        for (unsigned i = 0; i < MAX_DEVICES; ++i)
+                            if (r->devices[i].phase == SLOT_OPEN && r->devices[i].input_id == input_id
+                                    && r->devices[i].source == SOURCE_PHONE) {
+                                r->devices[i].topology_gap = GAP_REPORTED;
+                                read_device(r, i);  /* Deliver readable positive parent keys before closing. */
+                                if (r->phase == RUN_STOP) return;
+                                close_device(r, i, "topology_removed");
+                            }
                     }
-                    r->topology_nodes[known].phase = SLOT_EMPTY;
+                    if (known != MAX_DEVICES) r->topology_nodes[known].phase = SLOT_EMPTY;
+                    forget_pending_node(r, input_id);
                     r->next_discovery_ms = 0;
                 }
                 if ((event->mask & (IN_CREATE | IN_MOVED_TO)) != 0) {
@@ -326,7 +435,7 @@ static void check_topology(Runtime *r) {
                     }
                     if (r->topology_pending_count == 0)
                         r->topology_pending_deadline_ms = clock_ms(CLOCK_BOOTTIME) + 2000;
-                    r->topology_pending[r->topology_pending_count++] = input_id;
+                    r->topology_pending[r->topology_pending_count++] = (PendingNode){input_id, GAP_NOT_REPORTED};
                 }
             }
             offset += length;
@@ -340,6 +449,8 @@ static void close_device(Runtime *r, unsigned slot, const char *reason) {
     Device *d = &r->devices[slot];
     if (d->phase != SLOT_OPEN) return;
     release_volume(r, volume_release_device(r->volume, slot));
+    if (d->source == SOURCE_PHONE && d->topology_gap == GAP_NOT_REPORTED)
+        suspend_recovery(r, d->input_id, "phone_device_removed");
     emit(r, "{\"kind\":\"device_removed\",\"source\":\"%s\",\"input_id\":%u,\"reason\":\"%s\"}",
          source_name(d->source), d->input_id, reason);
     (void)close(d->fd);
@@ -387,8 +498,11 @@ static void discover(Runtime *r) {
         Device *d = &r->devices[i];
         struct stat current;
         if (d->phase == SLOT_OPEN &&
-            (stat(d->path, &current) < 0 || current.st_ino != d->inode))
+            (stat(d->path, &current) < 0 || current.st_ino != d->inode)) {
+            read_device(r, i);  /* Retain any readable final parent keys first. */
+            if (r->phase == RUN_STOP) return;
             close_device(r, i, "disconnected");
+        }
     }
     DIR *directory = opendir("/dev/input");
     if (directory == NULL) {
@@ -421,6 +535,12 @@ static void discover(Runtime *r) {
             (void)close(fd); continue;
         }
         InputSource source = classify_device(name, id.bustype, id.vendor, id.product);
+        int phone_known = 0;
+        for (unsigned i = 0; i < MAX_DEVICES; ++i)
+            if (r->topology_nodes[i].phase == SLOT_OPEN && r->topology_nodes[i].input_id == event_id
+                    && r->topology_nodes[i].source == SOURCE_PHONE) phone_known = 1;
+        if (source == SOURCE_PHONE && r->discovery_phase == DISCOVERY_COMPLETE && !phone_known)
+            suspend_recovery(r, event_id, "phone_device_added");
         remember_topology_node(r, event_id, source);
         if (r->phase == RUN_STOP) { (void)close(fd); break; }
         if (source == SOURCE_BRIDGE) {
@@ -445,6 +565,7 @@ static void discover(Runtime *r) {
              source_name(source), event_id, name, id.bustype, id.vendor, id.product);
     }
     (void)closedir(directory);
+    r->discovery_phase = DISCOVERY_COMPLETE;
 }
 
 static void read_device(Runtime *r, unsigned slot) {
@@ -487,8 +608,14 @@ static void read_device(Runtime *r, unsigned slot) {
         /* Bounded input work keeps lease checks and phone controls responsive. */
         if (++batches >= 4) return;
     }
-    if (bytes == 0 || (bytes < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR))
+    if (bytes == 0 || (bytes < 0 && errno == ENODEV)) {
         close_device(r, slot, "read_closed");
+    } else if (bytes < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        emit(r, "{\"kind\":\"error\",\"operation\":\"input_read\",\"input_id\":%u,\"errno\":%d}",
+             d->input_id, errno);
+        r->phase = RUN_STOP;
+        r->result = 39;
+    }
 }
 
 static uint32_t parse_drain_nonce(const char *command) {
@@ -503,7 +630,7 @@ static uint32_t parse_drain_nonce(const char *command) {
     return nonce;
 }
 
-static void drain_phone_inputs(Runtime *r, uint32_t nonce) {
+static void drain_phone_inputs(Runtime *r, uint32_t nonce, uint32_t generation) {
     check_topology(r);
     if (r->phase == RUN_STOP) return;
     struct pollfd fds[MAX_DEVICES + 1];
@@ -515,7 +642,8 @@ static void drain_phone_inputs(Runtime *r, uint32_t nonce) {
         slots[count] = i;
         fds[count++] = (struct pollfd){d->fd, POLLIN, 0};
     }
-    DrainResult result = count == 0 || r->topology_phase != TOPOLOGY_WATCHING ? DRAIN_UNAVAILABLE : DRAIN_CLEAR;
+    DrainResult result = count == 0 || r->topology_phase != TOPOLOGY_WATCHING
+            || generation != r->topology_generation ? DRAIN_UNAVAILABLE : DRAIN_CLEAR;
     for (nfds_t i = 0; i < count; ++i) {
         read_device(r, slots[i]);
         /* A terminal input/output failure cannot acknowledge a safe barrier. */
@@ -541,18 +669,21 @@ static void drain_phone_inputs(Runtime *r, uint32_t nonce) {
             else if ((fds[i].revents & POLLIN) != 0 && result == DRAIN_CLEAR)
                 result = DRAIN_BUSY;
         }
-        if (fds[count].revents != 0 || r->topology_phase != TOPOLOGY_WATCHING)
+        if (fds[count].revents != 0 || r->topology_phase != TOPOLOGY_WATCHING
+                || generation != r->topology_generation)
             result = DRAIN_UNAVAILABLE;
     }
     const char *name = result == DRAIN_CLEAR ? "clear" :
                        result == DRAIN_BUSY ? "busy" : "unavailable";
-    emit(r, "{\"kind\":\"drain\",\"nonce\":%" PRIu32 ",\"result\":\"%s\"}", nonce, name);
+    emit(r, "{\"kind\":\"drain\",\"nonce\":%" PRIu32 ",\"result\":\"%s\",\"topology_generation\":%" PRIu32 "}",
+         nonce, name, r->topology_generation);
 }
 
 static void apply_command(Runtime *r, const char *command) {
     int64_t ttl, end;
     char extra;
     uint32_t nonce = parse_drain_nonce(command);
+    uint32_t generation = r->topology_generation;
     check_topology(r);
     if (r->phase == RUN_STOP) return;
     if (strcmp(command, "DISARM") == 0) {
@@ -562,15 +693,29 @@ static void apply_command(Runtime *r, const char *command) {
     } else if (strcmp(command, "QUIT") == 0) {
         r->phase = RUN_STOP;
     } else if (strcmp(command, "STATUS") == 0) {
-        if (r->topology_phase != TOPOLOGY_WATCHING) {
-            emit(r, "{\"kind\":\"status_pending\",\"reason\":\"input_topology\"}");
-            return;
+        char phones[MAX_DEVICES * 12 + 1];
+        size_t used = 0;
+        phones[0] = '\0';
+        for (unsigned i = 0; i < MAX_DEVICES; ++i) {
+            const Device *d = &r->devices[i];
+            if (d->phase != SLOT_OPEN || d->source != SOURCE_PHONE) continue;
+            int written = snprintf(phones + used, sizeof(phones) - used, "%s%u",
+                                   used == 0 ? "" : ",", d->input_id);
+            if (written < 0 || (size_t)written >= sizeof(phones) - used) {
+                lose_topology(r, "device_capacity");
+                return;
+            }
+            used += (size_t)written;
         }
-        emit(r, "{\"kind\":\"status\",\"lease\":\"%s\",\"volume\":\"%s\",\"boottime_ms\":%" PRId64 "}",
+        emit(r, "{\"kind\":\"status\",\"lease\":\"%s\",\"volume\":\"%s\",\"boottime_ms\":%" PRId64
+                ",\"input_watch\":\"healthy\",\"topology\":\"%s\",\"topology_generation\":%" PRIu32
+                ",\"phone_inputs\":[%s]}",
              r->lease.phase == LEASE_ARMED ? "armed" : "disarmed",
-             r->bridge_phase == BRIDGE_READY ? "ready" : "absent", clock_ms(CLOCK_BOOTTIME));
+             r->bridge_phase == BRIDGE_READY ? "ready" : "absent", clock_ms(CLOCK_BOOTTIME),
+             r->topology_phase == TOPOLOGY_WATCHING ? "settled" : "pending",
+             r->topology_generation, phones);
     } else if (nonce != 0) {
-        drain_phone_inputs(r, nonce);
+        drain_phone_inputs(r, nonce, generation);
     } else if (sscanf(command, "ARM %" SCNd64 " %" SCNd64 " %c", &ttl, &end, &extra) == 2) {
         r->lease = lease_arm(r->lease, clock_ms(CLOCK_BOOTTIME), clock_ms(CLOCK_REALTIME), ttl, end);
         if (r->lease.phase != LEASE_ARMED) {
@@ -585,6 +730,7 @@ static void apply_command(Runtime *r, const char *command) {
                 r->phase = RUN_STOP; r->result = 28; return;
             }
             r->bridge_phase = BRIDGE_STARTING;
+            capture_bridge_identity(r);
             r->bridge_created_ms = clock_ms(CLOCK_BOOTTIME);
             r->next_discovery_ms = 0;
         }
@@ -672,6 +818,7 @@ static int probe(void) {
         result = 7;
     } else {
         r.bridge_phase = BRIDGE_STARTING;
+        capture_bridge_identity(&r);
         r.bridge_created_ms = clock_ms(CLOCK_BOOTTIME);
         int64_t until = clock_ms(CLOCK_BOOTTIME) + 1500;
         while (r.bridge_phase != BRIDGE_READY && clock_ms(CLOCK_BOOTTIME) < until) {
@@ -723,7 +870,7 @@ static int run(RunMode mode, int64_t duration_ms) {
         int input_flags = fcntl(STDIN_FILENO, F_GETFL);
         if (input_flags < 0 || fcntl(STDIN_FILENO, F_SETFL, input_flags | O_NONBLOCK) < 0) return 33;
     }
-    emit(&r, "{\"kind\":\"ready\",\"version\":3,\"mode\":\"%s\",\"pid\":%ld,\"max_lease_ms\":15000}",
+    emit(&r, "{\"kind\":\"ready\",\"version\":4,\"mode\":\"%s\",\"pid\":%ld,\"max_lease_ms\":15000}",
          mode == MODE_CONTROLLED ? "controlled" : "observe", (long)getpid());
     while (r.phase == RUN_CONTINUE) {
         int64_t now = clock_ms(CLOCK_BOOTTIME);
@@ -776,8 +923,15 @@ static int run(RunMode mode, int64_t duration_ms) {
         if ((fds[1].revents & POLLIN) != 0) r.phase = RUN_STOP;
         if (r.phase == RUN_STOP) break;
         for (nfds_t i = 4; i < count; ++i) {
-            if ((fds[i].revents & POLLIN) != 0) read_device(&r, slots[i - 4]);
-            if ((fds[i].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0)
+            if ((fds[i].revents & POLLNVAL) != 0) {
+                emit(&r, "{\"kind\":\"error\",\"operation\":\"input_poll\",\"input_id\":%u}",
+                     r.devices[slots[i - 4]].input_id);
+                r.phase = RUN_STOP; r.result = 39;
+                break;
+            }
+            if ((fds[i].revents & (POLLIN | POLLHUP | POLLERR)) != 0)
+                read_device(&r, slots[i - 4]);
+            if (r.phase != RUN_STOP && (fds[i].revents & (POLLHUP | POLLERR)) != 0)
                 close_device(&r, slots[i - 4], "poll_closed");
             if (r.phase == RUN_STOP) break;
         }

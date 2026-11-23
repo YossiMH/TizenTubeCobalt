@@ -1,5 +1,42 @@
 # Onn Sesame session controller
 
+## November 23 input-topology repair
+
+Native protocol 4 separates finite physical restrictions from automatic
+recovery. A phone input appearing/disappearing, or a bounded unresolved input
+node transition, sends an ordered recovery-suspension event. The controller
+keeps enforcing the existing authorized session deadline while immediately
+cancelling automatic wake, input restoration, PIN entry, playback recovery,
+morning-history publication, and new player leases. Previously dispatched player
+leases are cleared when their bounded reply returns; their independent maximum
+lifetime remains twelve seconds. Direct observation and authenticated phone-key
+delivery continue. Actual phone Power/Home overrides retain their existing
+terminal behavior. Input-descriptor, watcher, protocol, and liveness failures
+still use the hard provenance-loss release path below.
+
+The suspension is stored in private `recovery-hold.json` beside the controller
+socket, using a mode `0600`, atomically replaced, fsynced record of at most 512
+bytes. Schema 1 contains `hold: null` or a hold with `run_id`, `since_wall_ms`,
+and an allowlisted `reason`; it contains no credential. Malformed/unreadable
+state prevents automatic recovery. Before starting its tasks, each controller
+process also fences recovery for any run admitted before that process launched.
+This conservative startup rule applies even when the file is missing, contains
+a valid cleared record, or contains an older hold: a failed write followed by
+process death cannot silently restore same-run recovery from stale disk state.
+Fresh status, fresh observer proof, and restarting the controller cannot clear
+a hold for the same run. A new distinct signature-admitted scheduled morning
+may clear it only when its start follows both the gap and controller launch, native topology is settled,
+phone events are acknowledged, the grace period has passed, and a fresh ordered
+input drain completes without intervening phone intent or a topology change.
+This handoff works during the new `morning_starting` phase, before an episode
+exists, so it does not deadlock that morning's authentication/history startup.
+The clear is persisted before recovery authority is published in memory.
+
+`running` reports `recovery_suspended`, `recovery_suspension_reason`,
+`recovery_suspension_run_id`, and the current `native_topology_generation`.
+Session-transition diagnostics include the session ID. The behavioral and
+real-file persistence regressions are in `tests/test_recovery_suspension.py`.
+
 ## November 17 school-banner integration
 
 The Python package and native C sources in this directory match the recovered
@@ -100,7 +137,7 @@ a playback session.
 
 ## State and timing
 
-Protocol 2 adds an ordered `STATUS` / `DRAIN <nonce>` check before every wake,
+The native protocol provides an ordered `STATUS` / `DRAIN <nonce>` check before every wake,
 one-touch-play, and app-recovery command. The reader consumes preceding phone
 events before accepting the marker, then rechecks session/mode/generation and
 fresh state. Busy, unavailable, timed-out, or older helpers permit no command.
@@ -122,12 +159,12 @@ in [power-recovery-tests-20261111.json](power-recovery-tests-20261111.json).
 - Only fresh, live canonical state can authorize hardware grabbing. Failed
   requests retain a snapshot labeled `cache`, which cannot authorize actions.
 - Grabbing requires phase `active`, `phone_paused`, or a separately authorized
-  `school_banner`, an unexpired session,
+  `school_banner`/`morning_starting`, an unexpired session,
   enabled rollout (or a protected test of at most sixty seconds), a proven live
   input observer, and no locally observed phone
   power stop or unresolved provenance fault.
 - Canonical status requests begin every four seconds during active/paused
-  sessions and every five seconds while idle. Idle polls use only loopback HTTP;
+  sessions and every second while idle. Idle polls use only loopback HTTP;
   they do not spawn ADB commands or wake the device. Phone POST completion wakes the
   status loop immediately. A status older than five seconds cannot authorize
   recovery or a lease renewal.
@@ -138,11 +175,15 @@ in [power-recovery-tests-20261111.json](power-recovery-tests-20261111.json).
   receive `ARM 12000 <session_end_unix_ms>`. Native process failure has a
   ten-second restart backoff.
 - Every three seconds the controller requests actual native `STATUS`. A
-  solicited reply must arrive within four seconds and follow discovery of the
-  verified phone input identity. The startup `ready` message alone provides no
-  proof. Local observer proof expires after five seconds; process existence and
-  remembered health never extend it. Native read errors, phone source removal or
-  replacement, and missing/stale replies create an immediate provenance fence.
+  solicited reply must arrive within four seconds. Protocol 4 requires a live
+  input watcher for physical restriction proof, plus settled topology and a
+  positively identified phone input before recovery drains can succeed. Legacy
+  protocol 3 still requires the phone source for all observer proof. The startup
+  `ready` message alone provides no proof. Local observer proof expires after
+  five seconds; process existence and remembered health never extend it.
+  Native read errors and missing/stale replies create an immediate hard
+  provenance fence. Protocol 4 topology gaps instead create the durable recovery
+  suspension described above; legacy source removal/replacement stays terminal.
 - A provenance fault cancels recovery and disarms first. The controller POSTs
   `native_health:unavailable` to terminally stop the app's current run, using the
   protected assistant override only if the POST fails. Until terminal stop is

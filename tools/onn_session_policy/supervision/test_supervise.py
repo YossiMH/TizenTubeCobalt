@@ -134,11 +134,34 @@ m.Supervisor(config,config_path).run()
             log.child_line(b'Authorization: never-save-this')
             log.child_line(b'{"event":"sample","token":"never-save-this","unexpected":{"body":"secret"}}')
             paths = list(Path(directory).iterdir())
-            self.assertLessEqual(len(paths),3)
-            self.assertLessEqual(sum(p.stat().st_size for p in paths),3*log.LIMIT)
+            self.assertLessEqual(len(paths),6)
+            self.assertLessEqual(sum(p.stat().st_size for p in paths),6*log.LIMIT)
             for path in paths:
+                self.assertLessEqual(path.stat().st_size,log.LIMIT)
                 self.assertNotIn("never-save-this",path.read_text())
                 self.assertEqual(0o600,path.stat().st_mode&0o777)
+
+    def test_heartbeats_and_restart_preserve_previous_lockout_event(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = service.BoundedLog(root)
+            event = {"event":"recovery_suspended", "session_id":"morning-friday",
+                     "reason":"phone_added", "topology_generation":1, "wall_ms":1000,
+                     "token":"never-save-this"}
+            log.write(event)
+            # More than three full service journals, with a new logger halfway
+            # through to exercise the same on-disk ownership after a restart.
+            for index in range(5000):
+                if index == 2500:log = service.BoundedLog(root)
+                log.write({"event":"supervisor_audit", "phase":"running", "wall_ms":2000+index})
+            service_text = "".join(p.read_text() for p in root.glob("service.jsonl*"))
+            self.assertNotIn("morning-friday", service_text)
+            rows = [json.loads(line) for p in root.glob("events.jsonl*")
+                    for line in p.read_text().splitlines()]
+            self.assertEqual(1,len(rows))
+            self.assertEqual("morning-friday",rows[0]["session_id"])
+            self.assertEqual(1,rows[0]["topology_generation"])
+            self.assertNotIn("token",rows[0])
 
     def test_owned_child_stops_normally_and_reaps_handle(self):
         child = service.OwnedChild([sys.executable,"-c","import time; time.sleep(30)"])

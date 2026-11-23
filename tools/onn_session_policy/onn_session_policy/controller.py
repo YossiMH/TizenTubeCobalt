@@ -1,6 +1,6 @@
 """Asynchronous coordinator; phone intent is reduced before any network await."""
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 import json
 import os
@@ -10,13 +10,15 @@ import time
 from .adapters import AdapterError, AndroidCommandError, GuardPhase, NativeGuard, NativeHealth, private_directory, read_player
 from .media import CobaltMediaReader, MediaSource
 from .debugger_forward import CobaltForward
-from .native_protocol import observer_live as native_observer_live
+from .native_protocol import observer_live as native_observer_live, recovery_ready as native_recovery_ready
+from .recovery_state import RecoveryStateStore
 from .policy import (
     Authentication, Availability, FaultFence, Intent, Observer, Phase, Playback, Playing, PolicyState, Recovery, Rollout, SessionMode, Source, STATUS_MAX_AGE_MS, OBSERVATION_MAX_AGE_MS, VOLUME_CODES,
     apply_status, begin_phone_key, failed_status, guard_required, live_session,
     mark_phone_posted, parse_observation, parse_player, recovery_reason,
     observe_phone_playback, observer_fresh, observer_proven, parse_status, provenance_gap,
     record_recovery, recovery_context_allowed, restored_power_state, school_waiting_context_allowed, startup_context_allowed, StartupGrantState, terminal_stop_confirmed,
+    automatic_recovery_allowed, recovery_handoff_allowed, suspend_recovery, RecoveryHold, RecoveryStorage,
 )
 
 
@@ -90,6 +92,9 @@ class Controller:
     def __init__(self, config, android, client):
         self.config, self.android, self.client = config, android, client
         self.state = PolicyState()
+        self._started_wall_ms = wall_ms()
+        self.recovery_store = RecoveryStateStore(config.state_directory)
+        self._load_recovery_hold()
         self.stop_requested = asyncio.Event()
         self.status_wakeup = asyncio.Event()
         self.guard_wakeup = asyncio.Event()
@@ -97,7 +102,9 @@ class Controller:
         self._health_post_lock = asyncio.Lock()
         self.fault_wakeup = asyncio.Event()
         self.phone_outbox = asyncio.Queue(maxsize=512)
-        self.guard = NativeGuard(android, config.native_path, self.on_key, self.on_native_fault, self.on_native_health, self.on_native_proof)
+        self.guard = NativeGuard(android, config.native_path, self.on_key, self.on_native_fault,
+                                 self.on_native_health, self.on_native_proof,
+                                 on_recovery_suspended=self.on_native_recovery_suspended)
         self.native_health = NativeHealth.STOPPED
         self._health_event = None
         self._health_generation = 0
@@ -116,6 +123,62 @@ class Controller:
         self.recovery_task = None
         self._last_native_start_ms = -10_000
         self._last_notice = None
+
+    def _load_recovery_hold(self, startup=False):
+        storage = RecoveryStorage.READY
+        try:
+            hold = self.recovery_store.read()
+        except (AdapterError, OSError, ValueError):
+            hold = self.state.recovery_hold
+            storage = RecoveryStorage.UNAVAILABLE
+        if startup:
+            # A missing/previously cleared record cannot prove that the previous
+            # process did not die after a failed hold write. Starting a process
+            # therefore never resumes an already-existing run's recovery.
+            hold = RecoveryHold(hold.run_id if hold is not None else None,
+                max(self._started_wall_ms, hold.since_wall_ms if hold is not None else 0),
+                "controller_restart")
+        self.state = replace(self.state, recovery_hold=hold, recovery_storage=storage)
+
+    def _save_recovery_hold(self, hold):
+        try:
+            self.recovery_store.write(hold)
+            return True
+        except (AdapterError, OSError, ValueError):
+            self.state = replace(self.state, recovery_storage=RecoveryStorage.UNAVAILABLE)
+            log("recovery_state_unavailable")
+            return False
+
+    async def _maybe_handoff_recovery(self, generation, observer_generation, posted_generation,
+                                      recovery_generation):
+        def allowed():
+            return (self.guard.phase == GuardPhase.RUNNING
+                and native_recovery_ready(self.guard.monitor, mono_ms())
+                and recovery_handoff_allowed(self.state, mono_ms(), wall_ms(), generation,
+                    observer_generation, posted_generation, recovery_generation))
+        if not allowed():
+            return
+        try:
+            if not await self.guard.recovery_barrier(timeout=2.0) or not allowed():
+                return
+        except (AdapterError, OSError, asyncio.TimeoutError):
+            return
+        # Keep the hold in memory until the exact new run's release is durable.
+        if self._save_recovery_hold(None):
+            self.state = replace(self.state, recovery_hold=None)
+            log("recovery_resumed", reason="new_scheduled_run", session_id=self.state.snapshot.session.id)
+
+    async def on_native_recovery_suspended(self, generation, reason):
+        # Called by the ordered native reader before later phone keys/statuses.
+        # No await may precede this fence or cancellation.
+        self.state = suspend_recovery(self.state, wall_ms(), reason)
+        if self.recovery_task is not None:
+            self.recovery_task.cancel()
+        self._save_recovery_hold(self.state.recovery_hold)
+        self.status_wakeup.set()
+        self.guard_wakeup.set()
+        log("recovery_suspended", topology_generation=generation, reason=reason,
+            session_id=self.state.recovery_hold.run_id)
 
     async def on_key(self, key):
         if key.source != Source.PHONE:
@@ -181,6 +244,8 @@ class Controller:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise AdapterError("controller_already_running") from exc
+            # Read again under sole ownership before any native/status task runs.
+            self._load_recovery_hold(startup=True)
             socket.unlink(missing_ok=True)
             server = await asyncio.start_unix_server(self._control, path=str(socket), limit=4096)
             os.chmod(socket, 0o600)
@@ -232,10 +297,13 @@ class Controller:
             generation = self.state.phone_generation
             observer_generation = self.state.observer_generation
             posted_generation = self.state.posted_generation
+            recovery_generation = self.state.recovery_generation
             try:
                 snapshot = await self.client.status()
                 self.state = apply_status(self.state, snapshot, mono_ms(), generation, observer_generation,
                                           request_posted_generation=posted_generation)
+                await self._maybe_handoff_recovery(generation, observer_generation, posted_generation,
+                                                   recovery_generation)
             except (AdapterError, ValueError, OSError):
                 self.state = failed_status(self.state)
                 if self.recovery_task is not None:
@@ -249,10 +317,11 @@ class Controller:
                     and (self.recovery_task is None or self.recovery_task.done())
                     and startup_context_allowed(self.state, mono_ms(), wall_ms(), startup.run_id)):
                 self.recovery_task = asyncio.create_task(self._recover_startup(startup.run_id))
-            notice = (self.state.availability, self.state.snapshot.session.phase if self.state.snapshot else None)
+            notice = (self.state.availability, self.state.snapshot.session.phase if self.state.snapshot else None,
+                      self.state.snapshot.session.id if self.state.snapshot else None)
             if notice != self._last_notice:
                 log("session_status", state_source=self.state.availability.value,
-                    phase=notice[1].value if notice[1] else "unknown")
+                    phase=notice[1].value if notice[1] else "unknown", session_id=notice[2])
                 self._last_notice = notice
             current = self.state.snapshot.session if self.state.snapshot else None
             # Idle polling is loopback HTTP only. One-second reads notice a
@@ -402,7 +471,7 @@ class Controller:
             now, wall = mono_ms(), wall_ms()
             snapshot = self.state.snapshot
             banner = snapshot.school_banner if snapshot else None
-            if (clear or banner is None or banner.diagnostic
+            if (clear or not automatic_recovery_allowed(self.state) or banner is None or banner.diagnostic
                     or banner.phase not in ("waiting", "active")
                     or not (recovery_context_allowed(self.state, now, wall)
                             or school_waiting_context_allowed(self.state, now, wall))
@@ -433,6 +502,11 @@ class Controller:
                 accepted = await self._run_cdp(self.media.set_school_banner, *args)
                 if accepted:
                     self._school_lease_armed = desired is not None
+                    if desired is not None and requested() is None:
+                        # An ordered topology/phone event can revoke an already
+                        # dispatched operation while its bounded reply is pending.
+                        if await self._run_cdp(self.media.set_school_banner, 0, "", False):
+                            self._school_lease_armed = False
         except (AdapterError, OSError, ValueError, asyncio.TimeoutError):
             # The existing page lease expires after at most twelve seconds.
             log("school_media_lease_unavailable")
@@ -475,6 +549,9 @@ class Controller:
                     *(desired if desired is not None else (0, "")))
                 if accepted:
                     self._startup_lease_armed = desired is not None
+                    if desired is not None and requested() is None:
+                        if await self._run_cdp(self.media.set_morning_startup, 0, ""):
+                            self._startup_lease_armed = False
         except (AdapterError, OSError, ValueError, asyncio.TimeoutError):
             log("morning_startup_media_lease_unavailable")
 
@@ -708,7 +785,7 @@ class Controller:
     def _manual_authentication_allowed(self, generation):
         now = mono_ms()
         snapshot = self.state.snapshot
-        return (not self.stop_requested.is_set() and self.state.phone_generation == generation
+        return (automatic_recovery_allowed(self.state) and not self.stop_requested.is_set() and self.state.phone_generation == generation
                 and self.state.posted_generation >= generation and now >= self.state.phone_grace_until_ms
                 and self.state.availability == Availability.LIVE and 0 <= now - self.state.fetched_at_ms <= STATUS_MAX_AGE_MS
                 and snapshot is not None and snapshot.session.phase not in (Phase.ACTIVE, Phase.PHONE_PAUSED, Phase.SCHOOL_BANNER)
@@ -913,15 +990,21 @@ class Controller:
 
     def status(self):
         session = self.state.snapshot.session if self.state.snapshot else None
+        hold = self.state.recovery_hold
         return {"schema": 1, "controller": "running", "state_source": self.state.availability.value,
                 "session_phase": session.phase.value if session else "unknown",
                 "session_id": session.id if session else None, "phone_intent": self.state.intent.value,
                 "native_process": self.guard.phase.value,
                 "native_lease": self.guard.monitor.lease.value,
                 "native_physical_grabs": list(self.guard.monitor.physical_grabs),
+                "native_topology_generation": self.guard.monitor.topology_generation,
                 "native_health": self.native_health.value, "media_evidence_source": self.media_evidence_source,
                 "input_observer": self.state.observer.value, "provenance_fence": self.state.fault_fence.value,
                 "recovery_mode": self.config.recovery_mode.value,
+                "recovery_suspended": not automatic_recovery_allowed(self.state),
+                "recovery_suspension_reason": ("persistence_unavailable" if self.state.recovery_storage != RecoveryStorage.READY
+                                               else hold.reason if hold is not None else None),
+                "recovery_suspension_run_id": hold.run_id if hold is not None else None,
                 "debugger_forward": self.debugger_forward.state.value,
                 "playback": self._playback_status(),
                 "recovery_in_progress": bool(self.recovery_task is not None and not self.recovery_task.done())}

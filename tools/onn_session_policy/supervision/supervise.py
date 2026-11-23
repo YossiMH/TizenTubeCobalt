@@ -97,30 +97,37 @@ def load_config(path):
 
 
 class BoundedLog:
-    """Three files of at most 64 KiB; raw child output and secrets are omitted."""
+    """Two three-file journals; routine heartbeats cannot evict event evidence."""
     LIMIT = 65_536
     KEYS = frozenset(("event", "wall_ms", "reason", "result", "phase", "state_source",
                       "recovery_mode", "source", "exit_code", "delay_seconds", "child_pid",
                       "uptime_seconds", "bytes"))
     KEYS = KEYS | frozenset(("operation", "failure_type", "output_status"))
+    KEYS = KEYS | frozenset(("session_id", "run_id", "topology_generation"))
 
     def __init__(self, directory):
         self.directory = directory
         self.path = directory / "service.jsonl"
+        self.event_path = directory / "events.jsonl"
 
     def write(self, value):
         safe = {key: item[:160] if isinstance(item, str) else item for key, item in value.items()
                 if key in self.KEYS and type(item) in (str, int, float)}
         safe.setdefault("wall_ms", time.time_ns() // 1_000_000)
         data = (json.dumps(safe, separators=(",", ":"), allow_nan=False) + "\n").encode()
-        if self.path.exists() and self.path.stat().st_size + len(data) > self.LIMIT:
-            oldest = self.directory / "service.jsonl.2"
+        self._append(self.path, data)
+        if safe.get("event") != "supervisor_audit":
+            self._append(self.event_path, data)
+
+    def _append(self, path, data):
+        if path.exists() and path.stat().st_size + len(data) > self.LIMIT:
+            oldest = path.with_name(path.name + ".2")
             oldest.unlink(missing_ok=True)
-            previous = self.directory / "service.jsonl.1"
+            previous = path.with_name(path.name + ".1")
             if previous.exists():
                 previous.replace(oldest)
-            self.path.replace(previous)
-        descriptor = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            path.replace(previous)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
         with os.fdopen(descriptor, "ab") as stream:
             stream.write(data)
 
