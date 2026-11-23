@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "scope": "Finished TEST/POWER_PROBE scope retirement before banner synchronization",
+  "base_apk_sha256": "cab3f6c55786e56d7f7bf5c5cc3a5379bc71e5c6d5df0482d4647af851827b47",
+  "base_dex_sha256": "f6cda831ecbd6908f3d1565b6b79eba964cdc6eb88123a7c5be2a207c679012d",
+  "unsigned_apk_sha256": "9f1d49c8c4528f14bfe00af962ff9d0dd10cd0c5d589fde462b944bcbf75220c",
+  "unsigned_bytes": 121519,
+  "candidate_dex_sha256": "8968bfd169082c3c0f766477f9a22584f1e3fbc103b2950c5ed61c5355e4d2da",
+  "changed_method": "PolicyRuntime.syncSchoolBanner(J)V",
+  "original_method_sha256": "284f300ce3bbf29992310c6fe9e2858e65ce44080fda5722478f67e4d440f2a6",
+  "candidate_method_canonical_sha256": "66f5215089a318ebb5bb978649767b09ac4903767c24bb74c3e145843abb935d",
+  "retained_methods_verified": 811,
+  "class_count": 136,
+  "class_and_method_inventory_unchanged": true,
+  "all_other_bytecode_unchanged": true,
+  "manifest_resources_player_and_media_payloads_unchanged": true,
+  "removed_signature_entries": [
+    "META-INF/ANDROIDD.SF",
+    "META-INF/ANDROIDD.RSA",
+    "META-INF/MANIFEST.MF"
+  ],
+  "payloads": {
+    "AndroidManifest.xml": {
+      "sha256": "a016b7c4bd01c4194238a39585c7ef6a680bdcdd7d51829bc3b42aa00b1e9fa3",
+      "unchanged": true
+    },
+    "res/xml/keyguard_service.xml": {
+      "sha256": "a6cb176fa6690af0762f8929207422ed25dc9ca38d39e1c5923396d976372951",
+      "unchanged": true
+    },
+    "resources.arsc": {
+      "sha256": "4af60925371adde37c9fb2a4e68a82264657e3e583f0336ec1e7340e21c37bdd",
+      "unchanged": true
+    },
+    "classes.dex": {
+      "sha256": "8968bfd169082c3c0f766477f9a22584f1e3fbc103b2950c5ed61c5355e4d2da",
+      "unchanged": false
+    },
+    "assets/player.js": {
+      "sha256": "de55b9aadef8ae82f561ced2a3fdc9f123074ceaed3d7ab924d027a945242be1",
+      "unchanged": true
+    },
+    "assets/player.sha256": {
+      "sha256": "526b186cdf42bf8f97ad9fc9f529e66477922ba0776ca968f44b79e4ce03860b",
+      "unchanged": true
+    },
+    "assets/school_banner_revision.json": {
+      "sha256": "36028fb004e9259f4d082557b50a41ccad6ae1d77025fef933cbf221f0be184d",
+      "unchanged": true
+    },
+    "assets/school_reminder_manifest.json": {
+      "sha256": "608d2062067eb304cc82f5dd6c68a11f3bfef848de171808dcafa59993a754d1",
+      "unchanged": true
+    },
+    "assets/school_reminder_revision.json": {
+      "sha256": "2a1ad7a6bb650b478b948252de2d35162f424ba96f1b034b78a683df812d2e47",
+      "unchanged": true
+    }
+  },
+  "host_regression": {
+    "checks": 92,
+    "original_failures": 38,
+    "candidate_failures": 0,
+    "same_test_sources": true,
+    "original_exit_code": 1,
+    "candidate_exit_code": 0,
+    "scope": "Actual DEX-derived sync/persist/restore methods and pure policies; Android clock, preferences and renderer boundaries only",
+    "sources": {
+      "tests/src/android/os/SystemClock.java": "cd28693b0c60839a4283d6c30aaac44f2ac13b4906526e9c1c525db48c7b7975",
+      "tests/src/dev/yossi/onnkeyguard/ProbeScopeRuntimeTest.java": "4b6b2fc8a83f155598f4825f79050242b7cfc386a90b734498b3d9a6d39a23f9",
+      "tests/src/dev/yossi/onnkeyguard/SchoolBannerRuntime.java": "4df9941ba7086496d1ac6eb98181762a288907bff2b3a92882dbb191e4651d09"
+    },
+    "original_converted_runtime_sha256": "076ebd6452b29f11ad985767128bf0d16e0bc705626666e33fba9160e506ed52",
+    "candidate_converted_runtime_sha256": "827c50a3006d128de1b7014de524fe4c317ee368c4d437366fcd6a03f6caae6a",
+    "android_jar_sha256": "d9eb9da824d9e247a352f570f01e1169e725b2954bca9e283a71786c59b59f9a",
+    "json_jar_sha256": "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed"
+  },
+  "builder_sha256": "f88ae9612e0e3880696e4bb56ecba1054e270648e592fb3f7fd3aa8840ba39dd",
+  "regression_runner_sha256": "7a27c90e90b838ea5bd20fe4a23b664e33c9f07b1a46e2c20a6da659e3f41ee2",
+  "signed": false,
+  "installed": false
+}

@@ -107,6 +107,7 @@ def main():
         session = app.get("session", {})
         expires_at = session.get("expires_at_ms")
         return {"session_phase": session.get("phase"),
+                "session_mode": app.get("session_mode"), "readiness": app.get("readiness"),
                 "session_remaining_ms": (expires_at - time.time_ns() // 1000000
                                          if type(expires_at) is int else None),
                 "rollout": app.get("rollout"), "input_observer_status": app.get("input_observer_status"),
@@ -165,6 +166,9 @@ def main():
         wait("parent_policy_event_stops_session", lambda: status().get("session", {}).get("phase") == "phone_stopped")
         wait("native_grab_released_after_parent_event", lambda: running().get("native_lease") == "disarmed")
         check("no_physical_grabs_after_release", not running().get("native_physical_grabs"))
+        final_app = status()
+        check("scheduled_readiness_restored_after_test",
+              final_app.get("session_mode") == "scheduled" and final_app.get("readiness") == "enabled")
         report["result"] = "pass"
     except BaseException as error:
         report["result"] = "fail"

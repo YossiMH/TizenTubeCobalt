@@ -229,7 +229,7 @@ class Android:
             raise
 
     async def admin(self, command):
-        if command not in ("controller_token", "status", "override", "recover", "probe",
+        if command not in ("controller_token", "status", "override", "recover", "morning_recover", "probe",
                            "authenticate_begin", "authenticate_once", "authenticate_startup_begin", "authenticate_step", "authenticate_cancel"):
             raise AdapterError("unsupported_admin_command")
         result = await self.shell("am", "broadcast", "-a", ADMIN_ACTION, "-n",

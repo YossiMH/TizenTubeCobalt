@@ -37,6 +37,61 @@ The clear is persisted before recovery authority is published in memory.
 Session-transition diagnostics include the session ID. The behavioral and
 real-file persistence regressions are in `tests/test_recovery_suspension.py`.
 
+### Bounded diagnostic recovery while retaining a production hold
+
+The private mode-`0600` control socket accepts one operator-authorized diagnostic
+grant. This supports the existing DUMP-protected `test_morning_window` route and
+the helper's actual signed alarm after hours. It does not clear or rewrite
+`recovery-hold.json`; the normal scheduled-morning handoff above is unchanged.
+
+Send one ASCII line containing `arm-morning-diagnostic ` followed by this JSON:
+
+```json
+{"schema":1,"scheduled_wall_ms":1795500000000,"duration_seconds":180,"expected_hold_run_id":"closed-physical-test"}
+```
+
+Use the actual next helper alarm's wall time and the current hold's run ID
+(`null` is allowed for a hold with unknown identity). The alarm must be in the
+next 60 seconds, and the duration must be 30–180 seconds. The controller requires
+terminal canonical episode/window state, enabled rollout, available durable
+storage, acknowledged phone events, elapsed phone grace, and fresh settled
+protocol-4 input proof. Arming drains native input and revalidates the complete
+hold and captured phone/observer/topology generations before returning `armed`.
+Arming alone permits no automatic action.
+
+The grant can be claimed once by the exact signed diagnostic STARTING run whose
+UUID and `diagnostic_alarm_wall_ms` match the app's separate admission. It must
+start within the protected alarm window, follow the held incident, have fresh
+five-second startup authorization, and have a canonical cutoff inside the
+operator grant. A second ordered native drain precedes the claim. An already
+`succeeded` startup authorization can establish this admission within its original
+five-second bounds; it grants no new PIN-entry permission. Startup authentication,
+history, player leases, and recovery then remain scoped to that exact run.
+Unrelated manual authentication remains subject to the production hold.
+
+The grant's wall and monotonic deadlines both apply. A parent action, topology
+change, observer fault, changed/terminal run, observed clock rollback, or expiry
+revokes it permanently and cancels its recovery work. Owned player leases are
+cleared through the existing bounded paths. Restart discards the in-memory grant
+and retains the production recovery fence. `cancel-morning-diagnostic` is an
+idempotent private-socket command that revokes this grant and waits for its owned
+cleanup; it does not change the broader app session or the durable hold.
+
+For actual acceptance, arm the app's shorter diagnostic first (for example,
+165 seconds with fallback after 120 seconds), then the controller's 180-second
+grant, using the same exact alarm time. This accounts for the two arming calls
+without extending the app's canonical cutoff. Restore/verify the regular helper
+alarm through its existing setup route after the bounded check.
+
+`running.diagnostic_recovery` reports `phase`, `reason`, exact claimed `run_id`,
+alarm time, both controller deadlines, and the canonical cutoff. During a claimed
+diagnostic, `recovery_suspended` continues to describe the retained production
+hold. Acceptance must check the claimed diagnostic separately and verify that
+the hold bytes remain unchanged. Bounded `diagnostic_recovery` journal events
+report phase/reason/run only. Separate `morning_status` events retain the banner's
+own run, phase, and reason even when the canonical episode still names a prior
+terminal session. Tests are in `tests/test_diagnostic_recovery.py`.
+
 ## November 17 school-banner integration
 
 The Python package and native C sources in this directory match the recovered

@@ -12,6 +12,9 @@ from .media import CobaltMediaReader, MediaSource
 from .debugger_forward import CobaltForward
 from .native_protocol import observer_live as native_observer_live, recovery_ready as native_recovery_ready
 from .recovery_state import RecoveryStateStore
+from .diagnostic_recovery import (DiagnosticPhase, DiagnosticRecoveryGrant, parse_arm_request,
+    arm_allowed as diagnostic_arm_allowed, claim_allowed as diagnostic_claim_allowed,
+    revocation_reason as diagnostic_revocation_reason)
 from .policy import (
     Authentication, Availability, FaultFence, Intent, Observer, Phase, Playback, Playing, PolicyState, Recovery, Rollout, SessionMode, Source, STATUS_MAX_AGE_MS, OBSERVATION_MAX_AGE_MS, VOLUME_CODES,
     apply_status, begin_phone_key, failed_status, guard_required, live_session,
@@ -113,6 +116,8 @@ class Controller:
         self.media = CobaltMediaReader(config.debugger_port)
         self._school_lease_armed = False
         self._startup_lease_armed = False
+        self._school_lease_owner = None
+        self._startup_lease_owner = None
         self._startup_history_state = "inactive"
         self.media_evidence_source = "unobserved"
         self.debugger_forward = CobaltForward(android.prefix, config.debugger_port)
@@ -123,6 +128,9 @@ class Controller:
         self.recovery_task = None
         self._last_native_start_ms = -10_000
         self._last_notice = None
+        self._last_morning_notice = None
+        self._diagnostic_cleanup_task = None
+        self._diagnostic_retiring_task = None
 
     def _load_recovery_hold(self, startup=False):
         storage = RecoveryStorage.READY
@@ -138,7 +146,8 @@ class Controller:
             hold = RecoveryHold(hold.run_id if hold is not None else None,
                 max(self._started_wall_ms, hold.since_wall_ms if hold is not None else 0),
                 "controller_restart")
-        self.state = replace(self.state, recovery_hold=hold, recovery_storage=storage)
+        self.state = replace(self.state, recovery_hold=hold, recovery_storage=storage,
+                             diagnostic_grant=None if startup else self.state.diagnostic_grant)
 
     def _save_recovery_hold(self, hold):
         try:
@@ -148,6 +157,124 @@ class Controller:
             self.state = replace(self.state, recovery_storage=RecoveryStorage.UNAVAILABLE)
             log("recovery_state_unavailable")
             return False
+
+    def _revoke_diagnostic(self, reason):
+        grant = self.state.diagnostic_grant
+        if grant is None or grant.phase == DiagnosticPhase.REVOKED:
+            return
+        self.state = replace(self.state, diagnostic_grant=replace(grant,
+            phase=DiagnosticPhase.REVOKED, reason=reason))
+        if grant.phase == DiagnosticPhase.CLAIMED and self.recovery_task is not None:
+            self._diagnostic_retiring_task = self.recovery_task
+            self.recovery_task.cancel()
+        self.status_wakeup.set()
+        self.guard_wakeup.set()
+        if (grant.run_id is not None
+                and (self._school_lease_owner == grant.run_id or self._startup_lease_owner == grant.run_id)
+                and (self._diagnostic_cleanup_task is None or self._diagnostic_cleanup_task.done())):
+            self._diagnostic_cleanup_task = asyncio.create_task(self._clear_diagnostic_leases(grant.run_id))
+        log("diagnostic_recovery", phase="revoked", reason=reason, run_id=grant.run_id)
+
+    async def _clear_diagnostic_leases(self, run_id):
+        await self._update_school_lease(clear=True, owner_id=run_id)
+        await self._update_startup_lease(clear=True, owner_id=run_id)
+
+    def _reconcile_diagnostic(self):
+        grant = self.state.diagnostic_grant
+        if grant is None or grant.phase == DiagnosticPhase.REVOKED:
+            return
+        now, wall = mono_ms(), wall_ms()
+        reason = diagnostic_revocation_reason(self.state, now, wall)
+        if reason:
+            self._revoke_diagnostic(reason)
+        else:
+            self.state = replace(self.state, diagnostic_grant=replace(grant,
+                checked_mono_ms=now, checked_wall_ms=wall))
+
+    async def _diagnostic_loop(self):
+        while not self.stop_requested.is_set():
+            self._reconcile_diagnostic()
+            await self._pause(0.25)
+
+    async def _arm_morning_diagnostic(self, encoded):
+        try:
+            request = parse_arm_request(encoded)
+        except (ValueError, TypeError):
+            return {"schema": 1, "error": "invalid_diagnostic_request"}
+        self._reconcile_diagnostic()
+        hold = self.state.recovery_hold
+        epochs = (self.state.phone_generation, self.state.observer_generation, self.state.recovery_generation)
+        def allowed():
+            return (not self.stop_requested.is_set() and self.config.recovery_mode == RecoveryMode.ENABLED
+                and (self._diagnostic_retiring_task is None or self._diagnostic_retiring_task.done())
+                and (self._diagnostic_cleanup_task is None or self._diagnostic_cleanup_task.done())
+                and self.guard.phase == GuardPhase.RUNNING and self.guard.monitor.protocol_version == 4
+                and native_recovery_ready(self.guard.monitor, mono_ms())
+                and self.state.recovery_hold == hold
+                and (self.state.phone_generation, self.state.observer_generation,
+                     self.state.recovery_generation) == epochs
+                and diagnostic_arm_allowed(self.state, request, mono_ms(), wall_ms()))
+        if not allowed():
+            return {"schema": 1, "error": "diagnostic_not_authorized"}
+        try:
+            if not await self.guard.recovery_barrier(timeout=2.0) or not allowed():
+                return {"schema": 1, "error": "diagnostic_barrier_changed"}
+        except (AdapterError, OSError, asyncio.TimeoutError):
+            return {"schema": 1, "error": "diagnostic_barrier_unavailable"}
+        now, wall = mono_ms(), wall_ms()
+        snapshot = self.state.snapshot
+        duration = request["duration_seconds"] * 1000
+        grant = DiagnosticRecoveryGrant(request["scheduled_wall_ms"], wall, now,
+            wall + duration, now + duration, hold, *epochs, snapshot.session.id,
+            snapshot.morning_status.run_id if snapshot.morning_status else None,
+            checked_wall_ms=wall, checked_mono_ms=now)
+        self.state = replace(self.state, diagnostic_grant=grant)
+        self.status_wakeup.set()
+        log("diagnostic_recovery", phase="armed", reason="operator_armed", run_id=None)
+        return {"schema": 1, "diagnostic_recovery": self._diagnostic_status()}
+
+    async def _maybe_claim_diagnostic(self, generation, observer_generation, posted_generation,
+                                      recovery_generation):
+        self._reconcile_diagnostic()
+        def allowed():
+            return (not self.stop_requested.is_set() and self.guard.phase == GuardPhase.RUNNING
+                and self.guard.monitor.protocol_version == 4 and native_recovery_ready(self.guard.monitor, mono_ms())
+                and diagnostic_claim_allowed(self.state, mono_ms(), wall_ms(), generation,
+                    observer_generation, posted_generation, recovery_generation))
+        if not allowed():
+            return
+        try:
+            if not await self.guard.recovery_barrier(timeout=2.0):
+                return
+        except (AdapterError, OSError, asyncio.TimeoutError):
+            return
+        self._reconcile_diagnostic()
+        if not allowed():
+            return
+        banner = self.state.snapshot.school_banner
+        self.state = replace(self.state, diagnostic_grant=replace(self.state.diagnostic_grant,
+            phase=DiagnosticPhase.CLAIMED, run_id=banner.run_id, cutoff_wall_ms=banner.expires_at_ms,
+            run_started_wall_ms=banner.started_at_ms, reason="signed_diagnostic_admitted"))
+        log("diagnostic_recovery", phase="claimed", reason="signed_diagnostic_admitted", run_id=banner.run_id)
+
+    def _diagnostic_status(self):
+        grant = self.state.diagnostic_grant
+        if grant is None:
+            return {"phase": "none"}
+        return {"phase": grant.phase.value, "reason": grant.reason, "run_id": grant.run_id,
+                "scheduled_wall_ms": grant.scheduled_wall_ms, "deadline_wall_ms": grant.deadline_wall_ms,
+                "deadline_mono_ms": grant.deadline_mono_ms, "cutoff_wall_ms": grant.cutoff_wall_ms}
+
+    async def _cancel_morning_diagnostic(self):
+        self._revoke_diagnostic("operator_cancelled")
+        owned = self._diagnostic_retiring_task
+        if owned is not None:
+            await asyncio.gather(owned, return_exceptions=True)
+            if self._diagnostic_retiring_task is owned:
+                self._diagnostic_retiring_task = None
+        if self._diagnostic_cleanup_task is not None:
+            await asyncio.gather(self._diagnostic_cleanup_task, return_exceptions=True)
+        return {"schema": 1, "diagnostic_recovery": self._diagnostic_status()}
 
     async def _maybe_handoff_recovery(self, generation, observer_generation, posted_generation,
                                       recovery_generation):
@@ -170,6 +297,7 @@ class Controller:
 
     async def on_native_recovery_suspended(self, generation, reason):
         # Called by the ordered native reader before later phone keys/statuses.
+        self._revoke_diagnostic("topology_changed")
         # No await may precede this fence or cancellation.
         self.state = suspend_recovery(self.state, wall_ms(), reason)
         if self.recovery_task is not None:
@@ -183,6 +311,8 @@ class Controller:
     async def on_key(self, key):
         if key.source != Source.PHONE:
             return
+        if key.value in (1, 2) and key.linux_code not in VOLUME_CODES:
+            self._revoke_diagnostic("phone_override")
         old = self.state
         self.state = begin_phone_key(self.state, key, mono_ms())
         # Updating the fence and cancelling in-flight owned commands happens
@@ -220,6 +350,7 @@ class Controller:
         self.guard_wakeup.set()
 
     def _provenance_gap(self, reason):
+        self._revoke_diagnostic("observer_lost")
         if self.state.fault_fence != FaultFence.STOP_REQUIRED or self.state.observer != Observer.LOST:
             self.state = provenance_gap(self.state)
         if self.recovery_task is not None:
@@ -251,7 +382,7 @@ class Controller:
             os.chmod(socket, 0o600)
             tasks = [asyncio.create_task(function()) for function in (
                 self._status_loop, self._phone_loop, self._guard_loop, self._observe_loop,
-                self._morning_startup_loop, self._health_loop, self._fault_loop)]
+                self._morning_startup_loop, self._health_loop, self._fault_loop, self._diagnostic_loop)]
             stop_task = asyncio.create_task(self.stop_requested.wait())
             log("controller_started", recovery_mode=self.config.recovery_mode.value)
             try:
@@ -263,9 +394,17 @@ class Controller:
                 self.stop_requested.set()
                 if self.recovery_task is not None:
                     self.recovery_task.cancel()
+                if self._diagnostic_cleanup_task is not None:
+                    self._diagnostic_cleanup_task.cancel()
+                if self._diagnostic_retiring_task is not None:
+                    self._diagnostic_retiring_task.cancel()
                 for task in [*tasks, stop_task]:
                     task.cancel()
                 await asyncio.gather(*tasks, stop_task, *([self.recovery_task] if self.recovery_task else []), return_exceptions=True)
+                if self._diagnostic_cleanup_task is not None:
+                    await asyncio.gather(self._diagnostic_cleanup_task, return_exceptions=True)
+                if self._diagnostic_retiring_task is not None:
+                    await asyncio.gather(self._diagnostic_retiring_task, return_exceptions=True)
                 await self.guard.close()
                 await self._update_school_lease(clear=True)
                 await self._update_startup_lease(clear=True)
@@ -302,10 +441,14 @@ class Controller:
                 snapshot = await self.client.status()
                 self.state = apply_status(self.state, snapshot, mono_ms(), generation, observer_generation,
                                           request_posted_generation=posted_generation)
+                self._reconcile_diagnostic()
+                await self._maybe_claim_diagnostic(generation, observer_generation, posted_generation,
+                                                   recovery_generation)
                 await self._maybe_handoff_recovery(generation, observer_generation, posted_generation,
                                                    recovery_generation)
             except (AdapterError, ValueError, OSError):
                 self.state = failed_status(self.state)
+                self._reconcile_diagnostic()
                 if self.recovery_task is not None:
                     self.recovery_task.cancel()
                 await self._disarm()
@@ -323,6 +466,10 @@ class Controller:
                 log("session_status", state_source=self.state.availability.value,
                     phase=notice[1].value if notice[1] else "unknown", session_id=notice[2])
                 self._last_notice = notice
+            morning = self.state.snapshot.morning_status if self.state.snapshot else None
+            if morning is not None and morning != self._last_morning_notice:
+                log("morning_status", phase=morning.phase, reason=morning.reason, run_id=morning.run_id)
+            self._last_morning_notice = morning
             current = self.state.snapshot.session if self.state.snapshot else None
             # Idle polling is loopback HTTP only. One-second reads notice a
             # signature-owned five-second startup grant while it is still fresh.
@@ -465,13 +612,18 @@ class Controller:
                 task.exception()
             raise
 
-    async def _update_school_lease(self, clear=False):
+    async def _update_school_lease(self, clear=False, owner_id=None):
         """Renew only after fresh app/native proof; parent intent clears in order."""
+        if owner_id is not None and self._school_lease_owner != owner_id:
+            return
         def requested():
+            self._reconcile_diagnostic()
             now, wall = mono_ms(), wall_ms()
             snapshot = self.state.snapshot
             banner = snapshot.school_banner if snapshot else None
-            if (clear or not automatic_recovery_allowed(self.state) or banner is None or banner.diagnostic
+            if (clear or snapshot is None
+                    or not automatic_recovery_allowed(self.state, now, wall, snapshot.session.id)
+                    or banner is None or banner.diagnostic
                     or banner.phase not in ("waiting", "active")
                     or not (recovery_context_allowed(self.state, now, wall)
                             or school_waiting_context_allowed(self.state, now, wall))
@@ -485,6 +637,8 @@ class Controller:
             return
         try:
             async with self._media_lock:
+                if owner_id is not None and self._school_lease_owner != owner_id:
+                    return
                 desired = requested()
                 if desired is not None:
                     if not await self.guard.recovery_barrier():
@@ -499,19 +653,23 @@ class Controller:
                 if desired is None and not self._school_lease_armed:
                     return
                 args = desired if desired is not None else (0, "", False)
+                lease_owner = self.state.snapshot.school_banner.run_id if desired is not None else None
                 accepted = await self._run_cdp(self.media.set_school_banner, *args)
                 if accepted:
                     self._school_lease_armed = desired is not None
+                    self._school_lease_owner = lease_owner
                     if desired is not None and requested() is None:
                         # An ordered topology/phone event can revoke an already
                         # dispatched operation while its bounded reply is pending.
                         if await self._run_cdp(self.media.set_school_banner, 0, "", False):
                             self._school_lease_armed = False
+                            self._school_lease_owner = None
         except (AdapterError, OSError, ValueError, asyncio.TimeoutError):
             # The existing page lease expires after at most twelve seconds.
             log("school_media_lease_unavailable")
 
     def _morning_window(self, require_work=False):
+        self._reconcile_diagnostic()
         now, wall = mono_ms(), wall_ms()
         snapshot = self.state.snapshot
         banner = snapshot.school_banner if snapshot else None
@@ -525,7 +683,9 @@ class Controller:
             return None
         return banner
 
-    async def _update_startup_lease(self, clear=False):
+    async def _update_startup_lease(self, clear=False, owner_id=None):
+        if owner_id is not None and self._startup_lease_owner != owner_id:
+            return
         def requested():
             banner = None if clear else self._morning_window()
             return ((min(wall_ms() + 12_000, banner.expires_at_ms), banner.candidate_video_id)
@@ -534,6 +694,8 @@ class Controller:
             return
         try:
             async with self._media_lock:
+                if owner_id is not None and self._startup_lease_owner != owner_id:
+                    return
                 desired = requested()
                 if desired is not None:
                     if not await self.guard.recovery_barrier():
@@ -545,13 +707,16 @@ class Controller:
                 if not await self.debugger_forward.ensure(mono_ms()):
                     return
                 desired = requested()
+                lease_owner = self.state.snapshot.school_banner.run_id if desired is not None else None
                 accepted = await self._run_cdp(self.media.set_morning_startup,
                     *(desired if desired is not None else (0, "")))
                 if accepted:
                     self._startup_lease_armed = desired is not None
+                    self._startup_lease_owner = lease_owner
                     if desired is not None and requested() is None:
                         if await self._run_cdp(self.media.set_morning_startup, 0, ""):
                             self._startup_lease_armed = False
+                            self._startup_lease_owner = None
         except (AdapterError, OSError, ValueError, asyncio.TimeoutError):
             log("morning_startup_media_lease_unavailable")
 
@@ -656,6 +821,7 @@ class Controller:
 
     async def _observe_loop(self):
         while not self.stop_requested.is_set():
+            self._reconcile_diagnostic()
             cycle_started = mono_ms()
             await self._update_school_lease()
             session = live_session(self.state, mono_ms(), wall_ms())
@@ -705,6 +871,7 @@ class Controller:
             await self._pause(max(0.05, 4 - (mono_ms() - cycle_started) / 1000))
 
     def _may_continue(self, identity, generation, session_mode=None, expected_phase=None):
+        self._reconcile_diagnostic()
         now = mono_ms()
         session = live_session(self.state, now, wall_ms())
         return (recovery_context_allowed(self.state, now, wall_ms())
@@ -765,6 +932,7 @@ class Controller:
         """Only authenticate the genuine alarm grant; the helper owns subsequent normal startup."""
         generation = self.state.phone_generation
         def allowed():
+            self._reconcile_diagnostic()
             now = mono_ms()
             return (not self.stop_requested.is_set() and self.state.phone_generation == generation
                     and startup_context_allowed(self.state, now, wall_ms(), run_id)
@@ -989,6 +1157,7 @@ class Controller:
             self.status_wakeup.set()
 
     def status(self):
+        self._reconcile_diagnostic()
         session = self.state.snapshot.session if self.state.snapshot else None
         hold = self.state.recovery_hold
         return {"schema": 1, "controller": "running", "state_source": self.state.availability.value,
@@ -1005,6 +1174,7 @@ class Controller:
                 "recovery_suspension_reason": ("persistence_unavailable" if self.state.recovery_storage != RecoveryStorage.READY
                                                else hold.reason if hold is not None else None),
                 "recovery_suspension_run_id": hold.run_id if hold is not None else None,
+                "diagnostic_recovery": self._diagnostic_status(),
                 "debugger_forward": self.debugger_forward.state.value,
                 "playback": self._playback_status(),
                 "recovery_in_progress": bool(self.recovery_task is not None and not self.recovery_task.done())}
@@ -1031,6 +1201,10 @@ class Controller:
                         response = await self.recovery_task
                     except asyncio.CancelledError:
                         response = {"schema":1, "result":"phone_or_state_cancelled"}
+            elif command.startswith("arm-morning-diagnostic "):
+                response = await self._arm_morning_diagnostic(command[len("arm-morning-diagnostic "):])
+            elif command == "cancel-morning-diagnostic":
+                response = await self._cancel_morning_diagnostic()
             else:
                 response = {"schema": 1, "error": "unknown_control_command"}
             writer.write((json.dumps(response) + "\n").encode())
@@ -1047,7 +1221,8 @@ async def control_request(directory, command):
     try:
         writer.write((command + "\n").encode("ascii"))
         await writer.drain()
-        return json.loads(await asyncio.wait_for(reader.readline(), 10 if command == "authenticate-once" else 5))
+        timeout = 15 if command == "cancel-morning-diagnostic" else 10 if command == "authenticate-once" else 5
+        return json.loads(await asyncio.wait_for(reader.readline(), timeout))
     finally:
         writer.close()
         await writer.wait_closed()
