@@ -23,14 +23,45 @@ process also fences recovery for any run admitted before that process launched.
 This conservative startup rule applies even when the file is missing, contains
 a valid cleared record, or contains an older hold: a failed write followed by
 process death cannot silently restore same-run recovery from stale disk state.
-Fresh status, fresh observer proof, and restarting the controller cannot clear
-a hold for the same run. A new distinct signature-admitted scheduled morning
+Fresh status, fresh observer proof, and restarting the controller cannot alone
+clear a hold for the same run. A new distinct signature-admitted scheduled morning
 may clear it only when its start follows both the gap and controller launch, native topology is settled,
 phone events are acknowledged, the grace period has passed, and a fresh ordered
 input drain completes without intervening phone intent or a topology change.
 This handoff works during the new `morning_starting` phase, before an episode
 exists, so it does not deadlock that morning's authentication/history startup.
 The clear is persisted before recovery authority is published in memory.
+
+### December 1 same-run resumption after ordinary phone attachment
+
+Opening or closing the paired phone remote without a key no longer has to leave
+recovery disabled for the entire morning. The controller may retain an in-memory
+continuity ticket when an already-authorized run encounters only
+`phone_device_added`, `phone_device_removed`, or `topology_generation_advanced`.
+The ticket is never persisted and cannot be reconstructed after a controller
+restart, an unknown input-history gap, a native observer fault, or a parent key.
+Later hotplug cannot relabel those stronger holds as ordinary attachment.
+
+Retiring the topology hold requires eight seconds of wall-clock and monotonic
+settling, a fresh settled protocol-4 watcher, the same actively grabbed finite
+session, no queued or observed parent intent, and the same signed scheduled
+admission. Each of two samples follows an ordered native input drain and a new
+authenticated status read. Both must positively show the Onn awake, the TV
+awake, and the Onn active on HDMI. The Sesame episode must be the same video,
+playing in the foreground with advancing position. For the School loop, both
+statuses must instead normalize the actually visible, protected active overlay;
+an overlay is not required to own foreground. Unknown/off/paused observations
+disqualify the ticket. A final ordered drain gives queued parent input priority
+before the hold is durably cleared. Nothing in this procedure wakes or resumes
+media to manufacture the required evidence.
+
+A protocol-4 input watcher can prove a complete, settled empty phone-input set;
+the parent need not keep the phone remote connected continuously. A newly known
+phone input without its reader, pending classification, incomplete discovery,
+watcher loss, or a changed topology generation prevents the native drain from
+succeeding. Legacy protocol 3 still requires a positively identified phone input.
+The regressions are in `tests/test_topology_resumption.py` and
+`tests/test_topology_continuity.py`, together with the native drain tests.
 
 `running` reports `recovery_suspended`, `recovery_suspension_reason`,
 `recovery_suspension_run_id`, and the current `native_topology_generation`.
@@ -231,8 +262,8 @@ in [power-recovery-tests-20261111.json](power-recovery-tests-20261111.json).
   ten-second restart backoff.
 - Every three seconds the controller requests actual native `STATUS`. A
   solicited reply must arrive within four seconds. Protocol 4 requires a live
-  input watcher for physical restriction proof, plus settled topology and a
-  positively identified phone input before recovery drains can succeed. Legacy
+  input watcher for physical restriction proof, plus complete settled topology
+  before recovery drains can succeed, including an observed empty phone set. Legacy
   protocol 3 still requires the phone source for all observer proof. The startup
   `ready` message alone provides no proof. Local observer proof expires after
   five seconds; process existence and remembered health never extend it.
@@ -417,3 +448,4 @@ test skips specifically when host policy forbids AF_UNIX; a Termux smoke test
 is then still required. This suite does not prove physical remote behavior,
 real phone source classification, real Cobalt websocket/media access, TV wake,
 or playback through an authentication gate.
+

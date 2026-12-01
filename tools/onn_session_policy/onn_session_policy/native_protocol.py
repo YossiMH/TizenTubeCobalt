@@ -90,8 +90,9 @@ def observer_live(state, now_ms):
 
 
 def recovery_ready(state, now_ms):
-    return (observer_live(state, now_ms) and bool(state.phone_inputs)
-            and (state.protocol_version != 4 or state.watch == WatchPhase.SETTLED))
+    return (observer_live(state, now_ms)
+            and (state.watch == WatchPhase.SETTLED if state.protocol_version == 4
+                 else bool(state.phone_inputs)))
 
 
 def lost(state, fault):
@@ -148,15 +149,18 @@ def event(state, value, now_ms):
             next_state = replace(state, phone_inputs=tuple(sorted(set(state.phone_inputs) | {identity})))
             if state.phase == MonitorPhase.LIVE and identity not in state.phone_inputs:
                 if state.protocol_version == 4:
-                    return MonitorResult(next_state, recovery_suspension="phone_device_added")
+                    return MonitorResult(replace(next_state, watch=WatchPhase.PENDING),
+                                         recovery_suspension="phone_device_added")
                 return lost(next_state, MonitorFault.SOURCE_BLIND)
             return MonitorResult(next_state)
     elif kind == "device_removed" and identity in state.phone_inputs:
         next_state = replace(state, phone_inputs=tuple(x for x in state.phone_inputs if x != identity))
         if state.protocol_version == 4:
-            return MonitorResult(next_state, recovery_suspension="phone_device_removed")
+            return MonitorResult(replace(next_state, watch=WatchPhase.PENDING),
+                                 recovery_suspension="phone_device_removed")
         return lost(next_state, MonitorFault.PHONE_REMOVED)
-    elif kind == "grabbed" and identity is not None and value.get("source") in ("physical", "hardware"):
+    elif kind == "grabbed" and identity is not None and value.get("source") in (
+            "physical", "hardware", "cec", "other_power", "assistant"):
         return MonitorResult(replace(state, physical_grabs=tuple(sorted(set(state.physical_grabs) | {identity}))))
     elif kind == "released" and identity in state.physical_grabs:
         return MonitorResult(replace(state, physical_grabs=tuple(x for x in state.physical_grabs if x != identity)))
@@ -197,3 +201,4 @@ def event(state, value, now_ms):
                              Proof.NATIVE_STATUS, recovery_suspension=suspension)
     # 'ready' is emitted before discovery. It never establishes source proof.
     return MonitorResult(state)
+

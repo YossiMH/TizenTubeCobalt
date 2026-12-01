@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import socket
 import shutil
+import signal
 import sys
 import tempfile
 import time
@@ -28,6 +29,116 @@ def configuration(directory):
 
 
 class SupervisionTests(unittest.TestCase):
+    def require_unix_socket(self):
+        try:
+            probe=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);probe.close()
+        except PermissionError:
+            self.skipTest("host policy forbids AF_UNIX; run integration on Termux")
+
+    def test_ensure_restarts_killed_supervisor_and_preserves_intentional_stop(self):
+        self.require_unix_socket()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);value=configuration(directory);value["activation"]="enabled"
+            token=root/"token";token.write_text("test-only");token.chmod(0o600)
+            path=root/"config.json";path.write_text(json.dumps(value));path.chmod(0o600)
+            command=[sys.executable,str(MODULE),"--config",str(path)]
+            process=subprocess.Popen([*command,"run"],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            try:
+                control_path=Path(value["supervisor_state"])/"supervisor.sock"
+                for _ in range(100):
+                    if control_path.exists():break
+                    self.assertIsNone(process.poll())
+                    time.sleep(0.01)
+                status=subprocess.run([*command,"status"],capture_output=True,text=True,timeout=3)
+                self.assertEqual(0,status.returncode,status.stderr)
+                # Reproduce the observed missing supervisor with a stale socket
+                # and a cached "running" status, using our exact owned handle.
+                process.kill();process.communicate(timeout=3)
+                self.assertEqual(-signal.SIGKILL,process.returncode)
+                self.assertTrue(control_path.exists())
+                restart=subprocess.run([*command,"ensure"],capture_output=True,text=True,timeout=8)
+                self.assertEqual(0,restart.returncode,restart.stderr)
+                self.assertEqual("started",json.loads(restart.stdout)["result"])
+                again=subprocess.run([*command,"ensure"],capture_output=True,text=True,timeout=3)
+                self.assertEqual("already_running",json.loads(again.stdout)["result"])
+                status=subprocess.run([*command,"status"],capture_output=True,text=True,timeout=3)
+                # Unavailable ADB means no controller/device work can occur.
+                self.assertEqual(0,json.loads(status.stdout)["starts"])
+                subprocess.run([*command,"stop"],capture_output=True,text=True,timeout=3,check=True)
+                for _ in range(100):
+                    if not control_path.exists():break
+                    time.sleep(0.01)
+                self.assertFalse(control_path.exists())
+                held=subprocess.run([*command,"ensure"],capture_output=True,text=True,timeout=3)
+                self.assertEqual("operator_stopped",json.loads(held.stdout)["result"])
+                boot=subprocess.run([*command,"run"],capture_output=True,text=True,timeout=3)
+                self.assertEqual("operator_stopped",json.loads(boot.stdout)["result"])
+                resumed=subprocess.run([*command,"start"],capture_output=True,text=True,timeout=8)
+                self.assertEqual("started",json.loads(resumed.stdout)["result"])
+                self.assertFalse((Path(value["supervisor_state"])/service.STOP_MARKER).exists())
+            finally:
+                if process.poll() is None:process.terminate();process.communicate(timeout=3)
+                subprocess.run([*command,"stop"],capture_output=True,timeout=3)
+                for _ in range(100):
+                    if not (Path(value["supervisor_state"])/"supervisor.sock").exists():break
+                    time.sleep(0.01)
+
+    def test_concurrent_ensure_has_one_live_supervisor_and_keeps_controller_state(self):
+        self.require_unix_socket()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);value=configuration(directory);value["activation"]="enabled"
+            token=root/"token";token.write_text("test-only");token.chmod(0o600)
+            controller_state=root/"controller-state";controller_state.mkdir(mode=0o700)
+            cancelled=controller_state/"recovery-hold.json"
+            cancelled.write_text('{"reason":"phone_power","run_id":"already-cancelled"}')
+            before=cancelled.read_bytes()
+            path=root/"config.json";path.write_text(json.dumps(value));path.chmod(0o600)
+            command=[sys.executable,str(MODULE),"--config",str(path)]
+            workers=[subprocess.Popen([*command,"ensure"],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                     for _ in range(5)]
+            try:
+                results=[]
+                for worker in workers:
+                    out,err=worker.communicate(timeout=8)
+                    self.assertEqual(0,worker.returncode,err)
+                    results.append(json.loads(out)["result"])
+                self.assertEqual(1,results.count("started"),results)
+                self.assertTrue(set(results).issubset({"started","already_running","start_in_progress"}))
+                events=(root/"supervisor-state/events.jsonl").read_text()
+                self.assertEqual(1,events.count('"event":"supervisor_started"'))
+                self.assertEqual(before,cancelled.read_bytes())
+            finally:
+                for worker in workers:
+                    if worker.poll() is None:worker.kill();worker.communicate(timeout=3)
+                subprocess.run([*command,"stop"],capture_output=True,timeout=3)
+                for _ in range(100):
+                    if not (root/"supervisor-state/supervisor.sock").exists():break
+                    time.sleep(0.01)
+
+    def test_ensure_never_replaces_an_unresponsive_live_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);value=configuration(directory);value["activation"]="enabled"
+            token=root/"token";token.write_text("test-only");token.chmod(0o600)
+            state=root/"supervisor-state";state.mkdir(mode=0o700)
+            path=root/"config.json";path.write_text(json.dumps(value));path.chmod(0o600)
+            lock=os.open(state/"supervisor.lock",os.O_CREAT|os.O_RDWR,0o600)
+            try:
+                service.fcntl.flock(lock,service.fcntl.LOCK_EX|service.fcntl.LOCK_NB)
+                result=service.ensure(service.load_config(path),path)
+                self.assertEqual("owner_unresponsive",result["result"])
+                self.assertFalse((state/"supervisor.sock").exists())
+                self.assertFalse((state/"events.jsonl").exists())
+            finally:
+                os.close(lock)
+
+    def test_disabled_ensure_has_no_runtime_side_effects(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);path=root/"config.json"
+            path.write_text(json.dumps(configuration(directory)));path.chmod(0o600)
+            config=service.load_config(path)
+            self.assertEqual("disabled",service.ensure(config,path)["result"])
+            self.assertEqual([path],list(root.iterdir()))
+
     def test_sigterm_during_real_popen_survives_running_and_failure_transitions(self):
         try:
             probe=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);probe.close()
@@ -178,3 +289,4 @@ m.Supervisor(config,config_path).run()
 
 
 if __name__ == "__main__":unittest.main()
+

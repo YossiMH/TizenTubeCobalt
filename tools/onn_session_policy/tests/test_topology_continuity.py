@@ -31,11 +31,22 @@ def proven4():
 
 
 class WatcherContinuityTests(unittest.TestCase):
-    def test_zero_phone_proves_live_watcher_without_authorizing_recovery(self):
+    def test_zero_phone_settled_watch_can_prove_recovery_barrier_readiness(self):
         result = event(requested(ready4(), 1001), status4(phones=()), 1002)
         self.assertEqual(Proof.NATIVE_STATUS, result.proof)
         self.assertTrue(observer_live(result.state, 1002))
-        self.assertFalse(recovery_ready(result.state, 1002))
+        self.assertTrue(recovery_ready(result.state, 1002))
+        pending = replace(result.state, watch=WatchPhase.PENDING)
+        self.assertFalse(recovery_ready(pending, 1002))
+        self.assertFalse(recovery_ready(replace(result.state, protocol_version=3), 1002))
+
+    def test_all_protected_sources_are_counted_but_phone_is_never_a_grab(self):
+        for source in ("physical", "hardware", "cec", "other_power", "assistant"):
+            state = event(ready4(), {"kind":"grabbed", "source":source, "input_id":8}, 1001).state
+            self.assertEqual(("8",), state.physical_grabs, source)
+        for source in ("phone", "software", "other", "bridge"):
+            state = event(ready4(), {"kind":"grabbed", "source":source, "input_id":8}, 1001).state
+            self.assertEqual((), state.physical_grabs, source)
 
     def test_soft_gap_keeps_finite_physical_lease_and_orders_recovery_suspension(self):
         before = proven4()
@@ -142,3 +153,4 @@ class ActualProtocolContinuityTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

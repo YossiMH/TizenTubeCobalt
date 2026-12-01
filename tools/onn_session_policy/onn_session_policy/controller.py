@@ -10,8 +10,9 @@ import time
 from .adapters import AdapterError, AndroidCommandError, GuardPhase, NativeGuard, NativeHealth, private_directory, read_player
 from .media import CobaltMediaReader, MediaSource
 from .debugger_forward import CobaltForward
-from .native_protocol import observer_live as native_observer_live, recovery_ready as native_recovery_ready
+from .native_protocol import LeasePhase, observer_live as native_observer_live, recovery_ready as native_recovery_ready
 from .recovery_state import RecoveryStateStore
+from .voice_gate import VoicePowerGate, VoiceGateError
 from .diagnostic_recovery import (DiagnosticPhase, DiagnosticRecoveryGrant, parse_arm_request,
     arm_allowed as diagnostic_arm_allowed, claim_allowed as diagnostic_claim_allowed,
     revocation_reason as diagnostic_revocation_reason)
@@ -22,6 +23,7 @@ from .policy import (
     observe_phone_playback, observer_fresh, observer_proven, parse_status, provenance_gap,
     record_recovery, recovery_context_allowed, restored_power_state, school_waiting_context_allowed, startup_context_allowed, StartupGrantState, terminal_stop_confirmed,
     automatic_recovery_allowed, recovery_handoff_allowed, suspend_recovery, RecoveryHold, RecoveryStorage,
+    TopologyRecoveryTicket, RESUMABLE_TOPOLOGY_REASONS, topology_recovery_resume_allowed,
 )
 
 
@@ -76,6 +78,7 @@ class Config:
     recovery_mode: RecoveryMode = RecoveryMode.OBSERVE
     media_source: MediaSource = MediaSource.AUTO
     debugger_port: int = 9222
+    voice_power_gate: bool = False
 
 
 def mono_ms():
@@ -131,8 +134,12 @@ class Controller:
         self._last_morning_notice = None
         self._diagnostic_cleanup_task = None
         self._diagnostic_retiring_task = None
+        self.voice_gate = VoicePowerGate(config.state_directory, android) if config.voice_power_gate else None
+        self._voice_gate_status = "initializing" if config.voice_power_gate else "disabled"
 
     def _load_recovery_hold(self, startup=False):
+        self._topology_resume = None
+        self._topology_first_sample = None
         storage = RecoveryStorage.READY
         try:
             hold = self.recovery_store.read()
@@ -299,7 +306,21 @@ class Controller:
         # Called by the ordered native reader before later phone keys/statuses.
         self._revoke_diagnostic("topology_changed")
         # No await may precede this fence or cancellation.
+        prior = self._topology_resume
+        continuity = (prior is not None and self.state.recovery_hold == prior.hold
+            and self.state.phone_generation == prior.phone_generation
+            and self.state.observer_generation == prior.observer_generation
+            and self.state.fault_fence == FaultFence.CLEAR and self.state.intent == Intent.NONE)
+        eligible = (reason in RESUMABLE_TOPOLOGY_REASONS
+            and self.state.recovery_storage == RecoveryStorage.READY
+            and (continuity or (self.state.recovery_hold is None
+                 and recovery_context_allowed(self.state, mono_ms(), wall_ms()))))
         self.state = suspend_recovery(self.state, wall_ms(), reason)
+        self._topology_resume = (TopologyRecoveryTicket(self.state.recovery_hold,
+            self.state.phone_generation, self.state.observer_generation,
+            self.state.recovery_generation, generation, mono_ms())
+            if eligible and self.state.recovery_hold.reason in RESUMABLE_TOPOLOGY_REASONS else None)
+        self._topology_first_sample = None
         if self.recovery_task is not None:
             self.recovery_task.cancel()
         self._save_recovery_hold(self.state.recovery_hold)
@@ -318,6 +339,7 @@ class Controller:
         # Updating the fence and cancelling in-flight owned commands happens
         # before waiting for POST /event, even while status GET is in flight.
         if self.state != old:
+            self._topology_resume = self._topology_first_sample = None
             if self.recovery_task is not None:
                 self.recovery_task.cancel()
             self.guard_wakeup.set()
@@ -350,6 +372,7 @@ class Controller:
         self.guard_wakeup.set()
 
     def _provenance_gap(self, reason):
+        self._topology_resume = self._topology_first_sample = None
         self._revoke_diagnostic("observer_lost")
         if self.state.fault_fence != FaultFence.STOP_REQUIRED or self.state.observer != Observer.LOST:
             self.state = provenance_gap(self.state)
@@ -382,7 +405,8 @@ class Controller:
             os.chmod(socket, 0o600)
             tasks = [asyncio.create_task(function()) for function in (
                 self._status_loop, self._phone_loop, self._guard_loop, self._observe_loop,
-                self._morning_startup_loop, self._health_loop, self._fault_loop, self._diagnostic_loop)]
+                self._morning_startup_loop, self._health_loop, self._fault_loop, self._diagnostic_loop,
+                self._voice_loop)]
             stop_task = asyncio.create_task(self.stop_requested.wait())
             log("controller_started", recovery_mode=self.config.recovery_mode.value)
             try:
@@ -406,6 +430,11 @@ class Controller:
                 if self._diagnostic_retiring_task is not None:
                     await asyncio.gather(self._diagnostic_retiring_task, return_exceptions=True)
                 await self.guard.close()
+                if self.voice_gate is not None:
+                    try:
+                        await self.voice_gate.release()
+                    except (VoiceGateError, AdapterError, OSError, ValueError, asyncio.TimeoutError):
+                        log("voice_gate", phase="restore_pending")
                 await self._update_school_lease(clear=True)
                 await self._update_startup_lease(clear=True)
                 self.media.close()
@@ -526,6 +555,41 @@ class Controller:
                 await self.guard.close()
                 log("native_monitor_failed")
             await self._pause(0.5, self.guard_wakeup)
+
+    async def _voice_loop(self):
+        previous = None
+        while not self.stop_requested.is_set():
+            if self.voice_gate is None:
+                await self.stop_requested.wait()
+                return
+            delay = 1
+            try:
+                if self.state.intent == Intent.POWER_STOP:
+                    await self.voice_gate.release()
+                elif guard_required(self.state, mono_ms(), wall_ms()):
+                    session = self.state.snapshot.session
+                    await self.voice_gate.protect(session.id, session.expires_at_ms)
+                else:
+                    await self.voice_gate.expire()
+                if (self.state.intent != Intent.POWER_STOP
+                        and not guard_required(self.state, mono_ms(), wall_ms())
+                        and self.state.availability == Availability.LIVE and self.state.snapshot is not None):
+                    # Unknown input/status must not extend a finite voice gate,
+                    # nor briefly restore Assistant during a pending observer
+                    # handshake. Explicit terminal/parent state releases it.
+                    session = self.state.snapshot.session
+                    if (session.phase not in (Phase.ACTIVE, Phase.PHONE_PAUSED, Phase.SCHOOL_BANNER, Phase.MORNING_STARTING)
+                            or self.state.intent == Intent.POWER_STOP
+                            or session.expires_at_ms <= wall_ms()):
+                        await self.voice_gate.release()
+                phase = self.voice_gate.phase
+            except (VoiceGateError, AdapterError, OSError, ValueError, asyncio.TimeoutError):
+                phase, delay = "unavailable", 10
+            if phase != previous:
+                log("voice_gate", phase=phase)
+                previous = phase
+            self._voice_gate_status = phase
+            await self._pause(delay)
 
     async def _health_loop(self):
         while not self.stop_requested.is_set():
@@ -819,6 +883,87 @@ class Controller:
                 log("media_source", source=source)
             return evidence
 
+    def _topology_resume_allowed(self, ticket):
+        monitor = self.guard.monitor
+        return (ticket is not None and ticket is self._topology_resume
+            and not self.stop_requested.is_set() and self.config.recovery_mode == RecoveryMode.ENABLED
+            and self.phone_outbox.empty() and self.guard.phase == GuardPhase.RUNNING
+            and monitor.protocol_version == 4 and monitor.topology_generation == ticket.topology_generation
+            and monitor.lease == LeasePhase.ARMED and bool(monitor.physical_grabs)
+            and native_recovery_ready(monitor, mono_ms())
+            and topology_recovery_resume_allowed(self.state, ticket, mono_ms(), wall_ms()))
+
+    async def _prepare_topology_recovery_observation(self):
+        """Drain input before a fresh status and a read-only power/media sample."""
+        ticket = self._topology_resume
+        if not self._topology_resume_allowed(ticket):
+            return None
+        try:
+            if not await self.guard.recovery_barrier(timeout=2.0) or not self._topology_resume_allowed(ticket):
+                return None
+            snapshot = await self.client.status()
+            self.state = apply_status(self.state, snapshot, mono_ms(), ticket.phone_generation,
+                ticket.observer_generation, request_posted_generation=self.state.posted_generation)
+            if not self._topology_resume_allowed(ticket):
+                return None
+            session = self.state.snapshot.session
+            if (session.phase == Phase.ACTIVE
+                    and self.state.snapshot.foreground_package != self.config.player_package):
+                self._topology_resume = self._topology_first_sample = None
+                return None
+            return (ticket, session.id, session.phase, session.video_id, mono_ms(), wall_ms())
+        except (AdapterError, OSError, ValueError, asyncio.TimeoutError):
+            self._topology_first_sample = None
+            return None
+
+    async def _consider_topology_recovery_observation(self, prepared, observation, playback, observed_at):
+        if prepared is None:
+            return
+        ticket, identity, phase, video, status_at, read_wall = prepared
+        if not self._topology_resume_allowed(ticket):
+            self._topology_first_sample = None
+            return
+        now, wall = mono_ms(), wall_ms()
+        session = self.state.snapshot.session
+        if ((session.id, session.phase, session.video_id) != (identity, phase, video)
+                or not 0 <= now - observed_at <= OBSERVATION_MAX_AGE_MS):
+            self._topology_first_sample = None
+            return
+        active_media = (phase == Phase.SCHOOL_BANNER or (
+            isinstance(playback, Playback) and playback.video_id == video
+            and playback.playing == Playing.PLAYING
+            and playback.sample_wall_ms >= read_wall
+            and -1000 <= wall - playback.sample_wall_ms <= OBSERVATION_MAX_AGE_MS
+            and self.state.snapshot.foreground_package == self.config.player_package))
+        if not restored_power_state(observation) or not active_media:
+            # Once off/paused/unknown was actually observed across this gap,
+            # later status alone cannot distinguish an unobserved parent action.
+            self._topology_resume = self._topology_first_sample = None
+            return
+        sample = (prepared, observed_at, playback)
+        first = self._topology_first_sample
+        if (first is None or first[0][0] is not ticket or first[0][1:4] != prepared[1:4]
+                or not 200 <= observed_at - first[1] <= OBSERVATION_MAX_AGE_MS
+                or not 0 <= now - first[1] <= OBSERVATION_MAX_AGE_MS):
+            self._topology_first_sample = sample
+            return
+        if phase == Phase.ACTIVE and not advancing_playback(first[2], playback, video, first[0][5], wall):
+            self._topology_first_sample = sample
+            return
+        # Both observations followed ordered barriers and independent live app
+        # reads. A final drain gives any queued parent action the last word.
+        try:
+            if not await self.guard.recovery_barrier(timeout=2.0) or not self._topology_resume_allowed(ticket):
+                self._topology_first_sample = None
+                return
+        except (AdapterError, OSError, asyncio.TimeoutError):
+            self._topology_first_sample = None
+            return
+        if self._save_recovery_hold(None):
+            self.state = replace(self.state, recovery_hold=None)
+            self._topology_resume = self._topology_first_sample = None
+            log("recovery_resumed", reason="settled_topology_active_session", session_id=identity)
+
     async def _observe_loop(self):
         while not self.stop_requested.is_set():
             self._reconcile_diagnostic()
@@ -832,6 +977,7 @@ class Controller:
                     and observer_fresh(self.state, mono_ms())
                     and self.state.fault_fence == FaultFence.CLEAR
                     and native_observer_live(self.guard.monitor, mono_ms())):
+                prepared = await self._prepare_topology_recovery_observation()
                 observed_at = mono_ms()
                 if waiting and session.phase == Phase.COMPLETED:
                     try:
@@ -847,6 +993,7 @@ class Controller:
                     results = await asyncio.gather(self.android.observation(), self._sample_player(), return_exceptions=True)
                 observation = parse_observation(results[0]) if isinstance(results[0], str) else parse_observation("")
                 playback = results[1] if isinstance(results[1], Playback) else None
+                await self._consider_topology_recovery_observation(prepared, observation, playback, observed_at)
                 if playback is not None:
                     try:
                         playback_event = playback.event()
@@ -1168,6 +1315,7 @@ class Controller:
                 "native_physical_grabs": list(self.guard.monitor.physical_grabs),
                 "native_topology_generation": self.guard.monitor.topology_generation,
                 "native_health": self.native_health.value, "media_evidence_source": self.media_evidence_source,
+                "voice_power_gate": self._voice_gate_status,
                 "input_observer": self.state.observer.value, "provenance_fence": self.state.fault_fence.value,
                 "recovery_mode": self.config.recovery_mode.value,
                 "recovery_suspended": not automatic_recovery_allowed(self.state),
@@ -1226,3 +1374,4 @@ async def control_request(directory, command):
     finally:
         writer.close()
         await writer.wait_closed()
+

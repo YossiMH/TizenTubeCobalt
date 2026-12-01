@@ -11,19 +11,28 @@ InputSource classify_device(const char *name, unsigned bus, unsigned vendor,
         vendor == 0x0957 && product == 0x0031) return SOURCE_PHYSICAL;
     if (strcmp(name, "virtual-remote") == 0 && bus == 6 &&
         vendor == 0x18d1 && product == 0x0100) return SOURCE_PHONE;
+    if (strcmp(name, "virtual-search") == 0 && bus == 6 &&
+        vendor == 0x18d1 && product == 0x0100) return SOURCE_ASSISTANT;
     if (strcmp(name, "Onn Policy Volume") == 0 && bus == 6 &&
         vendor == 0x1209 && product == 0x1110) return SOURCE_BRIDGE;
-    if (strcmp(name, "cec_input") == 0) return SOURCE_CEC;
-    if (strcmp(name, "input_ethrcu") == 0 || strcmp(name, "input_btrcu") == 0 ||
-        strcmp(name, "vad_keypad") == 0) return SOURCE_OTHER_POWER;
+    if (strcmp(name, "cec_input") == 0 && bus == 0x10 &&
+        vendor == 0x1b8e && product == 0x0cec) return SOURCE_CEC;
+    if ((strcmp(name, "input_ethrcu") == 0 || strcmp(name, "input_btrcu") == 0 ||
+         strcmp(name, "vad_keypad") == 0) && bus == 0x10 &&
+        vendor == 0x0001 && product == 0x0001) return SOURCE_OTHER_POWER;
     return SOURCE_OTHER;
 }
 
 const char *source_name(InputSource source) {
     static const char *const names[] = {"other", "physical", "phone", "cec",
-                                        "other_power", "volume_bridge"};
+                                        "other_power", "volume_bridge", "assistant"};
     unsigned index = (unsigned)source;
     return index < sizeof(names) / sizeof(names[0]) ? names[index] : "other";
+}
+
+int should_grab_source(InputSource source) {
+    return source == SOURCE_PHYSICAL || source == SOURCE_CEC ||
+           source == SOURCE_OTHER_POWER || source == SOURCE_ASSISTANT;
 }
 
 Lease lease_arm(Lease previous, int64_t now_boot, int64_t now_epoch,
@@ -51,7 +60,7 @@ Lease lease_tick(Lease previous, int64_t now_boot, int64_t now_epoch) {
 }
 
 KeyAction key_action(InputSource source, GrabPhase grab, unsigned code) {
-    if (source != SOURCE_PHYSICAL || grab != GRAB_ACTIVE) return KEY_OBSERVE;
+    if (!should_grab_source(source) || grab != GRAB_ACTIVE) return KEY_OBSERVE;
     return code >= 113 && code <= 115 ? KEY_FORWARD_VOLUME : KEY_BLOCK;
 }
 
@@ -94,3 +103,4 @@ VolumeRelease volume_release_all(VolumeState previous) {
             result.events[result.count++] = (VolumeEvent){volume_codes[i], 0};
     return result;
 }
+
