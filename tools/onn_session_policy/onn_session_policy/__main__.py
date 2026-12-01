@@ -27,6 +27,7 @@ def arguments():
                      help="enable after real phone power classification is verified")
     run.add_argument("--media-source", choices=[x.value for x in MediaSource], default="auto")
     run.add_argument("--debugger-port", type=int, default=9222)
+    run.add_argument("--voice-power-gate", action="store_true", help="disable verified Assistant power route only during protected sessions")
     sub.add_parser("get-token", help="obtain protected endpoint token and save privately")
     sub.add_parser("status", help="show fresh canonical app status")
     sub.add_parser("running", help="show this controller's own live status")
@@ -79,7 +80,7 @@ async def main(args):
     elif args.command == "run":
         config = Config(args.state_dir, args.native_path, args.player_port,
                         args.player_package, RecoveryMode(args.recovery_mode),
-                        MediaSource(args.media_source), args.debugger_port)
+                        MediaSource(args.media_source), args.debugger_port, args.voice_power_gate)
         controller = Controller(config, android, SessionClient(read_token(token_file), args.port))
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -95,3 +96,4 @@ if __name__ == "__main__":
         kind = str(exc) if isinstance(exc, AdapterError) else type(exc).__name__
         print(json.dumps({"schema": 1, "error": kind}))
         raise SystemExit(1)
+

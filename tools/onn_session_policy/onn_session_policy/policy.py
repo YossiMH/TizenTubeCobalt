@@ -19,6 +19,9 @@ VOLUME_CODES = frozenset((113, 114, 115))
 POWER_CODES = frozenset((116, 142))  # Linux KEY_POWER, KEY_SLEEP.
 PHONE_GRACE_MS = 8_000
 PHONE_EVIDENCE_MAX_AGE_MS = 3_000
+TOPOLOGY_RECOVERY_SETTLE_MS = 8_000
+RESUMABLE_TOPOLOGY_REASONS = frozenset(("phone_device_added", "phone_device_removed",
+                                      "topology_generation_advanced"))
 RECOVERY_SUSPENSION_REASONS = frozenset(("phone_device_added", "phone_device_removed",
     "input_node_transient", "input_node_unclassified", "topology_generation_advanced", "controller_restart"))
 
@@ -127,6 +130,17 @@ class RecoveryHold:
     run_id: str | None
     since_wall_ms: int
     reason: str
+
+
+@dataclass(frozen=True)
+class TopologyRecoveryTicket:
+    """Same-process continuity only; deliberately never written to disk."""
+    hold: RecoveryHold
+    phone_generation: int
+    observer_generation: int
+    recovery_generation: int
+    topology_generation: int
+    since_mono_ms: int
 
 
 class RecoveryStorage(str, Enum):
@@ -462,6 +476,10 @@ def suspend_recovery(state, wall_ms, reason):
     if identity is None and previous is not None:
         identity = previous.run_id
     since = max(wall_ms, previous.since_wall_ms if previous is not None else 0)
+    if previous is not None and previous.reason not in RESUMABLE_TOPOLOGY_REASONS:
+        # A normal hotplug must never relabel an unknown-history/restart hold as
+        # a recoverable phone connection. Only a distinct next run may retire it.
+        identity, reason = previous.run_id, previous.reason
     return replace(state, recovery_hold=RecoveryHold(identity, since, reason),
                    recovery_generation=state.recovery_generation + 1)
 
@@ -469,6 +487,41 @@ def suspend_recovery(state, wall_ms, reason):
 def automatic_recovery_allowed(state, now_ms=None, wall_ms=None, run_id=None):
     return (state.recovery_storage == RecoveryStorage.READY
             and (state.recovery_hold is None or diagnostic_authorized(state, now_ms, wall_ms, run_id)))
+
+
+def topology_recovery_resume_allowed(state, ticket, now_ms, wall_ms):
+    """Authorization gate only; caller still owes barriers and two live samples."""
+    if not isinstance(ticket, TopologyRecoveryTicket):
+        return False
+    hold = state.recovery_hold
+    session = live_session(state, now_ms, wall_ms)
+    snapshot = state.snapshot
+    banner = snapshot.school_banner if snapshot else None
+    return (hold == ticket.hold and hold is not None
+            and hold.reason in RESUMABLE_TOPOLOGY_REASONS
+            and state.recovery_storage == RecoveryStorage.READY
+            and now_ms - ticket.since_mono_ms >= TOPOLOGY_RECOVERY_SETTLE_MS
+            and wall_ms - hold.since_wall_ms >= TOPOLOGY_RECOVERY_SETTLE_MS
+            and session is not None and session.id is not None and session.id == hold.run_id
+            and session.id != state.blocked_session_id
+            and session.phase in (Phase.ACTIVE, Phase.SCHOOL_BANNER)
+            and snapshot.rollout == Rollout.ENABLED and snapshot.session_mode == SessionMode.SCHEDULED
+            and snapshot.authentication == Authentication.CLEAR
+            and banner is not None and banner.scheduled_admission
+            and not banner.diagnostic and not banner.pipeline_diagnostic
+            and banner.run_id == session.id and banner.started_at_ms <= hold.since_wall_ms
+            and wall_ms < banner.expires_at_ms
+            and ((session.phase == Phase.ACTIVE and banner.phase == "waiting"
+                  and session.video_id and banner.video_id == session.video_id)
+                 or (session.phase == Phase.SCHOOL_BANNER and banner.phase == "active"))
+            and state.intent == Intent.NONE and now_ms >= state.phone_grace_until_ms
+            and state.phone_generation == ticket.phone_generation
+            and state.posted_generation >= state.phone_generation
+            and state.phone_status_generation >= state.phone_generation
+            and state.observer_generation == ticket.observer_generation
+            and state.recovery_generation == ticket.recovery_generation
+            and state.recovery_proof_generation == ticket.recovery_generation
+            and observer_fresh(state, now_ms) and state.fault_fence == FaultFence.CLEAR)
 
 
 def recovery_handoff_allowed(state, now_ms, wall_ms, request_generation,
@@ -723,3 +776,4 @@ def parse_player(xml, wall_ms):
         return Playback(video, position, playing, sampled)
     except (ET.ParseError, ValueError, KeyError):
         return None
+

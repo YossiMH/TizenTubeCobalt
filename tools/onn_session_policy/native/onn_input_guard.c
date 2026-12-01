@@ -72,7 +72,6 @@ typedef struct {
     DiscoveryPhase discovery_phase;
     PendingNode topology_pending[MAX_DEVICES];
     unsigned topology_pending_count;
-    int64_t topology_pending_deadline_ms;
     TopologyNode topology_nodes[MAX_DEVICES];
     const char *input_directory;
     int64_t bridge_created_ms;
@@ -280,6 +279,17 @@ static void forget_pending_node(Runtime *r, unsigned input_id) {
     r->topology_pending_count = kept;
 }
 
+static void remember_pending_node(Runtime *r, unsigned input_id) {
+    for (unsigned i = 0; i < r->topology_pending_count; ++i)
+        if (r->topology_pending[i].input_id == input_id) return;
+    if (r->topology_pending_count >= MAX_DEVICES) {
+        lose_topology(r, "watch_backlog");
+        return;
+    }
+    r->topology_pending[r->topology_pending_count++] = (PendingNode){input_id, GAP_NOT_REPORTED};
+    if (r->topology_phase == TOPOLOGY_WATCHING) r->topology_phase = TOPOLOGY_PENDING;
+}
+
 /* The watch is installed before the initial snapshot. A connection can create,
  * use, and remove an evdev node between directory scans. Its queued notification
  * invalidates provenance even if no node remains to discover. */
@@ -348,27 +358,16 @@ static void resolve_topology(Runtime *r) {
         unsigned input_id = node.input_id;
         int classified = inspect_created_node(r, input_id, node.gap);
         if (classified == 1) continue;
-        /* Android may apply a new node's permissions asynchronously.
-         * Watcher STATUS remains live; no recovery proof is issued while pending. */
-        if (classified < 0 && clock_ms(CLOCK_BOOTTIME) < r->topology_pending_deadline_ms) {
-            /* A pending identity is already uncertain: cancel in-flight recovery
-             * immediately, even when Android has not applied node permissions.
-             * Only a positively identified volume bridge is exempt. */
-            if (node.gap == GAP_NOT_REPORTED) {
-                suspend_recovery(r, input_id, "input_node_unclassified");
-                if (r->phase == RUN_STOP) return;
-                node.gap = GAP_REPORTED;
-            }
-            r->topology_pending[pending++] = node;
-            continue;
+        /* Android may apply a node's permissions asynchronously. An elapsed
+         * timeout is not identity evidence: retain this pending record until
+         * metadata can be read or an observed deletion removes it. The original
+         * finite input lease continues while automatic recovery is suspended. */
+        if (node.gap == GAP_NOT_REPORTED) {
+            suspend_recovery(r, input_id, "input_node_unclassified");
+            if (r->phase == RUN_STOP) return;
+            node.gap = GAP_REPORTED;
         }
-        /* A short-lived or unreadable new node may have carried parent input.
-         * It suspends automatic recovery, not the already-authorized physical
-         * restriction. A broken watch or lost kernel queue remains terminal. */
-        if (node.gap == GAP_NOT_REPORTED)
-            suspend_recovery(r, input_id, classified < 0 ? "input_node_transient" : "input_node_unclassified");
-        if (r->phase == RUN_STOP) return;
-        remember_topology_node(r, input_id, SOURCE_OTHER);
+        r->topology_pending[pending++] = node;
     }
     r->topology_pending_count = pending;
     r->topology_phase = pending == 0 ? TOPOLOGY_WATCHING : TOPOLOGY_PENDING;
@@ -430,12 +429,8 @@ static void check_topology(Runtime *r) {
                     for (unsigned i = 0; i < MAX_DEVICES; ++i)
                         if (r->topology_nodes[i].phase == SLOT_OPEN && r->topology_nodes[i].input_id == input_id)
                             r->topology_nodes[i].phase = SLOT_EMPTY;
-                    if (r->topology_pending_count >= MAX_DEVICES) {
-                        lose_topology(r, "watch_backlog"); return;
-                    }
-                    if (r->topology_pending_count == 0)
-                        r->topology_pending_deadline_ms = clock_ms(CLOCK_BOOTTIME) + 2000;
-                    r->topology_pending[r->topology_pending_count++] = (PendingNode){input_id, GAP_NOT_REPORTED};
+                    remember_pending_node(r, input_id);
+                    if (r->phase == RUN_STOP) return;
                 }
             }
             offset += length;
@@ -469,7 +464,7 @@ static void try_grabs(Runtime *r) {
     if (r->lease.phase != LEASE_ARMED || r->bridge_phase != BRIDGE_READY) return;
     for (unsigned i = 0; i < MAX_DEVICES; ++i) {
         Device *d = &r->devices[i];
-        if (d->phase != SLOT_OPEN || d->source != SOURCE_PHYSICAL ||
+        if (d->phase != SLOT_OPEN || !should_grab_source(d->source) ||
             d->grab != GRAB_INACTIVE) continue;
         /* Never steal a device between an Android-observed DOWN and its UP. */
         int clear = device_keys_clear(d->fd);
@@ -482,14 +477,14 @@ static void try_grabs(Runtime *r) {
             return;
         }
         /* A press arriving between the snapshot and grab is allowed through.
-         * Release immediately and retry after that physical key is released. */
+         * Release immediately and retry after that restricted key is released. */
         if (device_keys_clear(d->fd) != 1) {
             if (ioctl(d->fd, EVIOCGRAB, 0) < 0) close_device(r, i, "arm_race");
             continue;
         }
         d->grab = GRAB_ACTIVE;
-        emit(r, "{\"kind\":\"grabbed\",\"source\":\"physical\",\"input_id\":%u,\"boottime_ms\":%" PRId64 "}",
-             d->input_id, clock_ms(CLOCK_BOOTTIME));
+        emit(r, "{\"kind\":\"grabbed\",\"source\":\"%s\",\"input_id\":%u,\"boottime_ms\":%" PRId64 "}",
+             source_name(d->source), d->input_id, clock_ms(CLOCK_BOOTTIME));
     }
 }
 
@@ -504,7 +499,8 @@ static void discover(Runtime *r) {
             close_device(r, i, "disconnected");
         }
     }
-    DIR *directory = opendir("/dev/input");
+    const char *input_directory = r->input_directory != NULL ? r->input_directory : "/dev/input";
+    DIR *directory = opendir(input_directory);
     if (directory == NULL) {
         emit(r, "{\"kind\":\"error\",\"operation\":\"discover\",\"errno\":%d}", errno);
         r->phase = RUN_STOP;
@@ -512,7 +508,13 @@ static void discover(Runtime *r) {
         return;
     }
     struct dirent *entry;
-    while ((entry = readdir(directory)) != NULL) {
+    for (;;) {
+        errno = 0;
+        entry = readdir(directory);
+        if (entry == NULL) {
+            if (errno != 0) lose_topology(r, "directory_read_failed");
+            break;
+        }
         unsigned event_id;
         char extra;
         if (sscanf(entry->d_name, "event%u%c", &event_id, &extra) != 1) continue;
@@ -522,17 +524,28 @@ static void discover(Runtime *r) {
             if (r->devices[i].phase == SLOT_EMPTY && slot == MAX_DEVICES) slot = i;
             if (r->devices[i].phase == SLOT_OPEN && r->devices[i].input_id == event_id) existing = i;
         }
-        if (existing != MAX_DEVICES || slot == MAX_DEVICES) continue;
+        if (existing != MAX_DEVICES) continue;
+        if (slot == MAX_DEVICES) { lose_topology(r, "device_capacity"); break; }
         char path[80], name[80];
-        (void)snprintf(path, sizeof(path), "/dev/input/event%u", event_id);
+        int length = snprintf(path, sizeof(path), "%s/event%u", input_directory, event_id);
+        if (length <= 0 || (size_t)length >= sizeof(path)) {
+            lose_topology(r, "input_path_invalid"); break;
+        }
         int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        if (fd < 0) continue;
+        if (fd < 0) {
+            remember_pending_node(r, event_id);
+            if (r->phase == RUN_STOP) break;
+            continue;
+        }
         struct input_id id;
         struct stat file;
         memset(name, 0, sizeof(name));
         if (ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name) < 0 ||
             ioctl(fd, EVIOCGID, &id) < 0 || fstat(fd, &file) < 0) {
-            (void)close(fd); continue;
+            (void)close(fd);
+            remember_pending_node(r, event_id);
+            if (r->phase == RUN_STOP) break;
+            continue;
         }
         InputSource source = classify_device(name, id.bustype, id.vendor, id.product);
         int phone_known = 0;
@@ -565,7 +578,7 @@ static void discover(Runtime *r) {
              source_name(source), event_id, name, id.bustype, id.vendor, id.product);
     }
     (void)closedir(directory);
-    r->discovery_phase = DISCOVERY_COMPLETE;
+    if (r->phase != RUN_STOP) r->discovery_phase = DISCOVERY_COMPLETE;
 }
 
 static void read_device(Runtime *r, unsigned slot) {
@@ -630,6 +643,23 @@ static uint32_t parse_drain_nonce(const char *command) {
     return nonce;
 }
 
+static int recovery_topology_ready(const Runtime *r) {
+    if (r->topology_fd < 0 || r->topology_phase != TOPOLOGY_WATCHING ||
+        r->topology_pending_count != 0 || r->discovery_phase != DISCOVERY_COMPLETE) return 0;
+    /* The watcher can identify a newly connected phone before the discovery
+     * loop opens its reader. Do not mistake that gap for a proven empty set. */
+    for (unsigned i = 0; i < MAX_DEVICES; ++i) {
+        const TopologyNode *node = &r->topology_nodes[i];
+        if (node->phase != SLOT_OPEN || node->source != SOURCE_PHONE) continue;
+        int opened = 0;
+        for (unsigned j = 0; j < MAX_DEVICES; ++j)
+            if (r->devices[j].phase == SLOT_OPEN && r->devices[j].source == SOURCE_PHONE &&
+                r->devices[j].input_id == node->input_id) opened = 1;
+        if (!opened) return 0;
+    }
+    return 1;
+}
+
 static void drain_phone_inputs(Runtime *r, uint32_t nonce, uint32_t generation) {
     check_topology(r);
     if (r->phase == RUN_STOP) return;
@@ -642,7 +672,7 @@ static void drain_phone_inputs(Runtime *r, uint32_t nonce, uint32_t generation) 
         slots[count] = i;
         fds[count++] = (struct pollfd){d->fd, POLLIN, 0};
     }
-    DrainResult result = count == 0 || r->topology_phase != TOPOLOGY_WATCHING
+    DrainResult result = !recovery_topology_ready(r)
             || generation != r->topology_generation ? DRAIN_UNAVAILABLE : DRAIN_CLEAR;
     for (nfds_t i = 0; i < count; ++i) {
         read_device(r, slots[i]);
@@ -655,7 +685,9 @@ static void drain_phone_inputs(Runtime *r, uint32_t nonce, uint32_t generation) 
         }
     }
     /* read_device is bounded to 4 x 32 records per device. An unread backlog,
-     * disappearance, poll failure, or missing source never acknowledges clear.
+     * disappearance, poll failure, or unresolved source never acknowledges clear.
+     * A complete, continuously watched empty phone set is valid protocol-4 proof;
+     * it does not invent a phone key or override. Check the watcher on both sides.
      * This is an ordered point-in-time barrier, not a promise about later keys. */
     check_topology(r);
     if (r->phase == RUN_STOP) return;
@@ -669,7 +701,7 @@ static void drain_phone_inputs(Runtime *r, uint32_t nonce, uint32_t generation) 
             else if ((fds[i].revents & POLLIN) != 0 && result == DRAIN_CLEAR)
                 result = DRAIN_BUSY;
         }
-        if (fds[count].revents != 0 || r->topology_phase != TOPOLOGY_WATCHING
+        if (fds[count].revents != 0 || !recovery_topology_ready(r)
                 || generation != r->topology_generation)
             result = DRAIN_UNAVAILABLE;
     }
@@ -712,7 +744,7 @@ static void apply_command(Runtime *r, const char *command) {
                 ",\"phone_inputs\":[%s]}",
              r->lease.phase == LEASE_ARMED ? "armed" : "disarmed",
              r->bridge_phase == BRIDGE_READY ? "ready" : "absent", clock_ms(CLOCK_BOOTTIME),
-             r->topology_phase == TOPOLOGY_WATCHING ? "settled" : "pending",
+             recovery_topology_ready(r) ? "settled" : "pending",
              r->topology_generation, phones);
     } else if (nonce != 0) {
         drain_phone_inputs(r, nonce, generation);
@@ -789,7 +821,7 @@ static int probe(void) {
     int result = 0;
     for (unsigned i = 0; i < MAX_DEVICES; ++i) {
         Device *d = &r.devices[i];
-        if (d->phase != SLOT_OPEN || d->source != SOURCE_PHYSICAL) continue;
+        if (d->phase != SLOT_OPEN || !should_grab_source(d->source)) continue;
         ++found;
         int clear = device_keys_clear(d->fd);
         if (clear != 1) {
@@ -961,3 +993,4 @@ int main(int argc, char **argv) {
     fputs("Usage: onn_input_guard --probe | --run | --monitor-ms 1..30000\n", stderr);
     return 2;
 }
+

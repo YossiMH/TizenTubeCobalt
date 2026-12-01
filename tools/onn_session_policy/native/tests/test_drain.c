@@ -17,6 +17,8 @@ static Runtime fresh_runtime(void) {
     r.topology_fd = -1;
     r.mode = MODE_CONTROLLED;
     assert(watch_topology(&r, topology_directory) == 0);
+    /* The empty fixture directory is the completed initial device snapshot. */
+    r.discovery_phase = DISCOVERY_COMPLETE;
     return r;
 }
 
@@ -196,7 +198,7 @@ static void test_known_phone_removal_preserves_other_phone_and_physical_grab(voi
     close_readers(&r);
 }
 
-static void test_no_phone_still_reports_watcher_health_without_recovery_authority(void) {
+static void test_no_phone_has_a_valid_continuously_watched_empty_barrier(void) {
     Runtime r = fresh_runtime();
     apply_command(&r, "STATUS");
     apply_command(&r, "DRAIN 125");
@@ -204,8 +206,82 @@ static void test_no_phone_still_reports_watcher_health_without_recovery_authorit
     output(&r, text);
     assert(strstr(text, "\"input_watch\":\"healthy\""));
     assert(strstr(text, "\"phone_inputs\":[]"));
-    assert(strstr(text, "\"nonce\":125,\"result\":\"unavailable\""));
+    assert(strstr(text, "\"nonce\":125,\"result\":\"clear\""));
     assert(r.phase == RUN_CONTINUE);
+    close_readers(&r);
+}
+
+static void test_empty_barrier_requires_completed_discovery(void) {
+    Runtime r = fresh_runtime();
+    r.discovery_phase = DISCOVERY_INITIAL;
+    apply_command(&r, "STATUS");
+    apply_command(&r, "DRAIN 127");
+    char text[OUTPUT_SIZE + 1];
+    output(&r, text);
+    assert(strstr(text, "\"topology\":\"pending\""));
+    assert(strstr(text, "\"nonce\":127,\"result\":\"unavailable\""));
+    close_readers(&r);
+}
+
+static void test_initial_snapshot_retains_unreadable_or_unclassified_nodes(void) {
+    /* Both nodes predate the watch, so no create event can save an incomplete
+     * initial inventory. One opens but lacks evdev identity; one cannot open. */
+    char unclassified[256], unreadable[256];
+    assert(snprintf(unclassified, sizeof(unclassified), "%s/event212", topology_directory)
+            < (int)sizeof(unclassified));
+    assert(snprintf(unreadable, sizeof(unreadable), "%s/event213", topology_directory)
+            < (int)sizeof(unreadable));
+    int node = open(unclassified, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    assert(node >= 0 && close(node) == 0);
+    assert(symlink("nonexistent-input", unreadable) == 0);
+    Runtime r = fresh_runtime();
+    r.discovery_phase = DISCOVERY_INITIAL;
+    discover(&r);
+    assert(r.phase == RUN_CONTINUE);
+    assert(r.discovery_phase == DISCOVERY_COMPLETE);
+    assert(r.topology_pending_count == 2 && r.topology_phase == TOPOLOGY_PENDING);
+    /* Repeated snapshots cannot duplicate pending records or erase the gap. */
+    discover(&r);
+    assert(r.topology_pending_count == 2);
+    apply_command(&r, "STATUS");
+    apply_command(&r, "DRAIN 130");
+    char text[OUTPUT_SIZE + 1];
+    output(&r, text);
+    assert(strstr(text, "\"topology\":\"pending\""));
+    assert(strstr(text, "\"nonce\":130,\"result\":\"unavailable\""));
+    assert(strstr(text, "\"result\":\"clear\"") == NULL);
+    assert(r.topology_pending_count == 2 && r.topology_generation == 2);
+    assert(unlink(unclassified) == 0 && unlink(unreadable) == 0);
+    close_readers(&r);
+}
+
+static void test_actual_empty_initial_snapshot_can_complete(void) {
+    Runtime r = fresh_runtime();
+    r.discovery_phase = DISCOVERY_INITIAL;
+    discover(&r);
+    assert(r.phase == RUN_CONTINUE && r.discovery_phase == DISCOVERY_COMPLETE);
+    apply_command(&r, "DRAIN 131");
+    char text[OUTPUT_SIZE + 1];
+    output(&r, text);
+    assert(strstr(text, "\"nonce\":131,\"result\":\"clear\""));
+    close_readers(&r);
+}
+
+static void test_new_phone_cannot_look_like_an_empty_parent_stream(void) {
+    Runtime r = fresh_runtime();
+    remember_topology_node(&r, 40, SOURCE_PHONE);
+    apply_command(&r, "DRAIN 128");
+    char text[OUTPUT_SIZE + 1];
+    output(&r, text);
+    assert(strstr(text, "\"nonce\":128,\"result\":\"unavailable\""));
+    int writer = add_pipe(&r, 0, SOURCE_PHONE);
+    enqueue(writer, EV_KEY, KEY_POWER, 1);
+    apply_command(&r, "DRAIN 129");
+    output(&r, text);
+    const char *power = strstr(text, "\"code\":116,\"value\":1");
+    const char *marker = strstr(text, "\"nonce\":129,\"result\":\"clear\"");
+    assert(power && marker && power < marker);
+    assert(close(writer) == 0);
     close_readers(&r);
 }
 
@@ -229,7 +305,6 @@ static void test_pending_identity_suspends_before_retry_without_lease_change(voi
     Runtime r = fresh_runtime();
     r.topology_pending[0] = (PendingNode){230, GAP_NOT_REPORTED};
     r.topology_pending_count = 1;
-    r.topology_pending_deadline_ms = clock_ms(CLOCK_BOOTTIME) + 2000;
     r.lease = lease_arm((Lease){0}, clock_ms(CLOCK_BOOTTIME), clock_ms(CLOCK_REALTIME),
                         12000, clock_ms(CLOCK_REALTIME) + 30000);
     Lease original = r.lease;
@@ -247,6 +322,10 @@ static void test_pending_identity_suspends_before_retry_without_lease_change(voi
     output(&r, text);
     assert(strstr(text, "\"topology\":\"pending\""));
     assert(strstr(text, "\"input_watch\":\"healthy\""));
+    apply_command(&r, "DRAIN 126");
+    output(&r, text);
+    assert(r.topology_pending_count == 1 && r.topology_phase == TOPOLOGY_PENDING);
+    assert(strstr(text, "\"result\":\"unavailable\""));
     close_readers(&r);
 }
 
@@ -333,7 +412,7 @@ static void test_every_phone_is_drained(void) {
     close_readers(&r);
 }
 
-static void test_unclassified_source_cannot_supply_barrier(void) {
+static void test_unclassified_source_never_becomes_phone_input(void) {
     Runtime r = fresh_runtime();
     InputSource source = classify_device("virtual-remote", 6, 0x18d1, 0x0101);
     assert(source == SOURCE_OTHER);
@@ -342,10 +421,32 @@ static void test_unclassified_source_cannot_supply_barrier(void) {
     apply_command(&r, "DRAIN 70");
     char text[OUTPUT_SIZE + 1];
     output(&r, text);
-    assert(strcmp(text, "{\"kind\":\"drain\",\"nonce\":70,\"result\":\"unavailable\",\"topology_generation\":0}\n") == 0);
+    assert(strcmp(text, "{\"kind\":\"drain\",\"nonce\":70,\"result\":\"clear\",\"topology_generation\":0}\n") == 0);
     struct input_event event;
     assert(read(r.devices[0].fd, &event, sizeof(event)) == (ssize_t)sizeof(event));
     assert(event.code == KEY_POWER);
+    assert(close(writer) == 0);
+    close_readers(&r);
+}
+
+static void test_assistant_input_never_supplies_phone_proof(void) {
+    Runtime r = fresh_runtime();
+    InputSource source = classify_device("virtual-search", 6, 0x18d1, 0x0100);
+    assert(source == SOURCE_ASSISTANT && should_grab_source(source));
+    int writer = add_pipe(&r, 0, source);
+    r.devices[0].grab = GRAB_ACTIVE;
+    enqueue(writer, EV_KEY, KEY_POWER, 1);
+    apply_command(&r, "DRAIN 71");
+    char text[OUTPUT_SIZE + 1];
+    output(&r, text);
+    assert(strstr(text, "\"result\":\"clear\""));
+    assert(strstr(text, "\"kind\":\"key\"") == NULL);
+    /* The ordinary reader blocks this source; it does not become a parent key. */
+    read_device(&r, 0);
+    output(&r, text);
+    assert(strstr(text, "\"source\":\"assistant\""));
+    assert(strstr(text, "\"code\":116,\"value\":1,\"action\":\"blocked\""));
+    assert(strstr(text, "\"source\":\"phone\"") == NULL);
     assert(close(writer) == 0);
     close_readers(&r);
 }
@@ -536,7 +637,8 @@ int main(int argc, char **argv) {
     test_empty_phone_is_clear();
     test_backlog_is_busy_until_next_barrier();
     test_every_phone_is_drained();
-    test_unclassified_source_cannot_supply_barrier();
+    test_unclassified_source_never_becomes_phone_input();
+    test_assistant_input_never_supplies_phone_proof();
     test_disconnected_phone_denies_even_with_other_phone();
     test_hangup_at_batch_limit_is_unavailable();
     test_input_loss_never_emits_clear();
@@ -547,7 +649,11 @@ int main(int argc, char **argv) {
     test_unrelated_directory_entry_preserves_proof();
     test_removed_watch_denies_barrier();
     test_known_phone_removal_preserves_other_phone_and_physical_grab();
-    test_no_phone_still_reports_watcher_health_without_recovery_authority();
+    test_no_phone_has_a_valid_continuously_watched_empty_barrier();
+    test_empty_barrier_requires_completed_discovery();
+    test_initial_snapshot_retains_unreadable_or_unclassified_nodes();
+    test_actual_empty_initial_snapshot_can_complete();
+    test_new_phone_cannot_look_like_an_empty_parent_stream();
     test_broken_reader_is_hard_failure();
     test_pending_identity_suspends_before_retry_without_lease_change();
     test_owned_volume_bridge_sysfs_binding_is_exact();
@@ -555,3 +661,4 @@ int main(int argc, char **argv) {
     puts("PASS: real-pipe DRAIN ordering; phone lifecycle suspends recovery while finite physical protection survives; genuine watch/input loss releases");
     return 0;
 }
+

@@ -34,6 +34,9 @@ class ServiceError(RuntimeError):
     pass
 
 
+STOP_MARKER = "operator-stop.json"
+
+
 def mono():
     return time.monotonic()
 
@@ -55,6 +58,25 @@ def private_file(path):
         raise ServiceError("private_file_required")
 
 
+def operator_stopped(directory):
+    """An intentional stop is durable; a liveness check cannot undo it."""
+    path = directory / STOP_MARKER
+    if not path.exists():
+        return False
+    private_file(path)
+    return True
+
+
+def record_operator_stop(directory):
+    private_directory(directory)
+    path = directory / STOP_MARKER
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w") as stream:
+        json.dump({"schema": 1, "reason": "operator_stop"}, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
 @dataclass(frozen=True)
 class Config:
     activation: Activation
@@ -68,12 +90,13 @@ class Config:
     supervisor_state: str
     recovery_mode: str
     media_source: str
+    voice_power_gate: bool = False
 
     def command(self):
         return [self.python, "-u", self.entry, "--adb", self.adb, "--serial", self.serial,
                 "--state-dir", self.controller_state, "--token-file", self.token_file,
                 "run", "--native-path", self.native, "--recovery-mode", self.recovery_mode,
-                "--media-source", self.media_source]
+                "--media-source", self.media_source] + (["--voice-power-gate"] if self.voice_power_gate else [])
 
 
 def load_config(path):
@@ -93,7 +116,10 @@ def load_config(path):
             raise ServiceError("absolute_paths_required")
     if value["recovery_mode"] not in ("observe", "enabled") or value["media_source"] not in ("auto", "dial", "cdp"):
         raise ServiceError("config_mode_invalid")
-    return Config(Activation(value.get("activation")), *(value[k] for k in keys))
+    if type(value.get("voice_power_gate", False)) is not bool:
+        raise ServiceError("config_voice_gate_invalid")
+    return Config(Activation(value.get("activation")), *(value[k] for k in keys),
+                  voice_power_gate=value.get("voice_power_gate", False))
 
 
 class BoundedLog:
@@ -215,6 +241,7 @@ class Supervisor:
             connection.settimeout(1)
             command = connection.recv(128).decode("ascii").strip()
             if command == "stop":
+                record_operator_stop(Path(self.config.supervisor_state))
                 self.stop_requested.set()
                 self.phase = Phase.STOPPING
             elif command != "status":
@@ -243,6 +270,9 @@ class Supervisor:
         private_file(Path(self.config.token_file))  # Stat only; never copy or log token.
         directory = Path(self.config.supervisor_state)
         private_directory(directory)
+        if operator_stopped(directory):
+            print(json.dumps({"schema": 1, "result": "operator_stopped"}))
+            return
         lock = os.open(directory / "supervisor.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         listener = None
         path = directory / "supervisor.sock"
@@ -269,7 +299,7 @@ class Supervisor:
             while not self.stop_requested.is_set():
                 now = mono()
                 if now - last_config >= 5:
-                    if load_config(self.config_path) != self.config:
+                    if operator_stopped(directory) or load_config(self.config_path) != self.config:
                         self.stop_requested.set()
                         self.phase = Phase.STOPPING  # Disable/edit requires clean restart.
                         break
@@ -331,29 +361,113 @@ class Supervisor:
             os.close(lock)
 
 
-def control(config, command):
+def query_control(config, command, timeout=2):
     connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        connection.settimeout(2)
+        connection.settimeout(timeout)
         connection.connect(str(Path(config.supervisor_state) / "supervisor.sock"))
         connection.sendall((command + "\n").encode())
-        print(connection.recv(4096).decode().strip())
+        response = json.loads(connection.recv(4096).decode().strip())
+        if not isinstance(response, dict) or response.get("schema") != 1:
+            raise ServiceError("invalid_supervisor_response")
+        return response
     finally:
         connection.close()
+
+
+def ensure(config, config_path, *, explicit_start=False):
+    """Restart missing supervision only; never launch or override a TV session.
+
+    Safe for a separate Android liveness trigger or the boot hook. A live but
+    unresponsive owner is reported, never killed or adopted from a cached PID.
+    """
+    if config.activation != Activation.ENABLED:
+        return {"schema": 1, "result": "disabled"}
+    private_file(Path(config.token_file))
+    directory = Path(config.supervisor_state)
+    private_directory(directory)
+    lock = os.open(directory / "ensure.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"schema": 1, "result": "start_in_progress"}
+        if explicit_start:
+            if operator_stopped(directory):
+                (directory / STOP_MARKER).unlink()
+        elif operator_stopped(directory):
+            return {"schema": 1, "result": "operator_stopped"}
+        try:
+            status = query_control(config, "status", timeout=0.5)
+            return {"schema": 1, "result": "already_running", "status": status}
+        except (OSError, ValueError, ServiceError):
+            pass
+        # Stale sockets/status files do not prove liveness or establish process
+        # ownership. An existing owner may be starting or responding slowly.
+        owner_lock = os.open(directory / "supervisor.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            try:
+                fcntl.flock(owner_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return {"schema": 1, "result": "owner_unresponsive"}
+        finally:
+            os.close(owner_lock)
+        if operator_stopped(directory):
+            return {"schema": 1, "result": "operator_stopped"}
+        child = subprocess.Popen(
+            [config.python, "-u", str(Path(__file__).resolve()), "--config", str(config_path.resolve()), "run"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, close_fds=True)
+        deadline = mono() + 6
+        while mono() < deadline:
+            if child.poll() is not None:
+                # A concurrent explicit run may have won the supervisor lock.
+                try:
+                    status = query_control(config, "status", timeout=0.5)
+                    return {"schema": 1, "result": "already_running", "status": status}
+                except (OSError, ValueError, ServiceError):
+                    return {"schema": 1, "result": "start_failed", "exit_code": child.returncode}
+            try:
+                status = query_control(config, "status", timeout=0.5)
+                return {"schema": 1, "result": "started", "status": status}
+            except (OSError, ValueError, ServiceError):
+                time.sleep(0.05)
+        # The owned process may still be waiting on a bounded ADB readiness call.
+        # Do not kill it or spawn another copy because a response was delayed.
+        return {"schema": 1, "result": "start_pending"}
+    finally:
+        os.close(lock)
+
+
+def control(config, command):
+    if command == "stop":
+        record_operator_stop(Path(config.supervisor_state))
+        try:
+            return query_control(config, command)
+        except OSError:
+            # The run loop also checks this durable marker. A keeper cannot
+            # resurrect a deliberately stopped owner, including after a crash.
+            return {"schema": 1, "result": "stop_requested"}
+    return query_control(config, command)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("command", choices=("run", "status", "stop", "validate"))
+    parser.add_argument("command", choices=("run", "ensure", "start", "status", "stop", "validate"))
     args = parser.parse_args()
     config = load_config(args.config)
     if args.command == "validate":
         print(json.dumps({"schema":1, "result":"valid", "activation":config.activation.value}))
     elif args.command == "run":
         Supervisor(config, args.config).run()
+    elif args.command in ("ensure", "start"):
+        result = ensure(config, args.config, explicit_start=args.command == "start")
+        print(json.dumps(result))
+        if result["result"] in ("start_failed", "owner_unresponsive"):
+            sys.exit(1)
     else:
-        control(config, args.command)
+        print(json.dumps(control(config, args.command)))
 
 
 if __name__ == "__main__":
@@ -362,3 +476,4 @@ if __name__ == "__main__":
     except (ServiceError, OSError, ValueError) as exc:
         print(json.dumps({"schema":1, "error":str(exc) if isinstance(exc, ServiceError) else type(exc).__name__}))
         sys.exit(1)
+

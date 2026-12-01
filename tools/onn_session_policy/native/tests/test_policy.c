@@ -10,8 +10,21 @@ static void identities_are_explicit(void) {
     assert(classify_device("virtual-remote", 5, 0x18d1, 0x0100) == SOURCE_OTHER);
     assert(classify_device("Some Remote", 5, 0x0957, 0x0031) == SOURCE_OTHER);
     assert(classify_device("Onn Policy Volume", 6, 0x1209, 0x1110) == SOURCE_BRIDGE);
-    assert(classify_device("cec_input", 0, 0, 0) == SOURCE_CEC);
-    assert(classify_device("input_ethrcu", 0, 0, 0) == SOURCE_OTHER_POWER);
+    assert(classify_device("cec_input", 0x10, 0x1b8e, 0x0cec) == SOURCE_CEC);
+    assert(classify_device("input_ethrcu", 0x10, 1, 1) == SOURCE_OTHER_POWER);
+    assert(classify_device("input_btrcu", 0x10, 1, 1) == SOURCE_OTHER_POWER);
+    assert(classify_device("vad_keypad", 0x10, 1, 1) == SOURCE_OTHER_POWER);
+    assert(classify_device("virtual-search", 6, 0x18d1, 0x0100) == SOURCE_ASSISTANT);
+    /* A name alone cannot enroll a different device into a restriction. */
+    assert(classify_device("cec_input", 0, 0, 0) == SOURCE_OTHER);
+    assert(classify_device("cec_input", 0x10, 0x1b8e, 0x0ced) == SOURCE_OTHER);
+    assert(classify_device("input_ethrcu", 0, 1, 1) == SOURCE_OTHER);
+    assert(classify_device("input_btrcu", 0x10, 1, 2) == SOURCE_OTHER);
+    assert(classify_device("vad_keypad", 0x10, 2, 1) == SOURCE_OTHER);
+    assert(classify_device("virtual-search", 5, 0x18d1, 0x0100) == SOURCE_OTHER);
+    assert(classify_device("virtual-search", 6, 0x18d1, 0x0101) == SOURCE_OTHER);
+    assert(classify_device("virtual-search-2", 6, 0x18d1, 0x0100) == SOURCE_OTHER);
+    assert(classify_device("virtual-remote-2", 6, 0x18d1, 0x0100) == SOURCE_OTHER);
 }
 
 static void lease_requires_fresh_authenticated_heartbeat(void) {
@@ -69,16 +82,28 @@ static void physical_volume_stays_paired_across_release_and_disconnect(void) {
     assert(volume_update(released.next, 5, 115, 2).transition == VOLUME_IGNORE);
 }
 
-static void only_known_physical_input_is_blocked(void) {
-    assert(key_action(SOURCE_PHYSICAL, GRAB_ACTIVE, 115) == KEY_FORWARD_VOLUME);
-    assert(key_action(SOURCE_PHYSICAL, GRAB_ACTIVE, 113) == KEY_FORWARD_VOLUME);
-    assert(key_action(SOURCE_PHYSICAL, GRAB_ACTIVE, 102) == KEY_BLOCK);
-    assert(key_action(SOURCE_PHYSICAL, GRAB_ACTIVE, 116) == KEY_BLOCK);
-    assert(key_action(SOURCE_PHYSICAL, GRAB_INACTIVE, 116) == KEY_OBSERVE);
-    assert(key_action(SOURCE_PHONE, GRAB_INACTIVE, 116) == KEY_OBSERVE);
-    assert(key_action(SOURCE_PHONE, GRAB_ACTIVE, 116) == KEY_OBSERVE);
-    assert(key_action(SOURCE_OTHER_POWER, GRAB_ACTIVE, 116) == KEY_OBSERVE);
-    assert(key_action(SOURCE_CEC, GRAB_ACTIVE, 115) == KEY_OBSERVE);
+static void known_hardware_and_assistant_keys_are_blocked(void) {
+    const InputSource restricted[] = {SOURCE_PHYSICAL, SOURCE_CEC,
+        SOURCE_OTHER_POWER, SOURCE_ASSISTANT};
+    const InputSource untouched[] = {SOURCE_PHONE, SOURCE_BRIDGE, SOURCE_OTHER};
+    for (unsigned i = 0; i < sizeof(restricted) / sizeof(restricted[0]); ++i) {
+        assert(should_grab_source(restricted[i]));
+        assert(key_action(restricted[i], GRAB_ACTIVE, 115) == KEY_FORWARD_VOLUME);
+        assert(key_action(restricted[i], GRAB_ACTIVE, 114) == KEY_FORWARD_VOLUME);
+        assert(key_action(restricted[i], GRAB_ACTIVE, 113) == KEY_FORWARD_VOLUME);
+        assert(key_action(restricted[i], GRAB_ACTIVE, 102) == KEY_BLOCK);
+        assert(key_action(restricted[i], GRAB_ACTIVE, 116) == KEY_BLOCK);
+        assert(key_action(restricted[i], GRAB_ACTIVE, 142) == KEY_BLOCK);
+        assert(key_action(restricted[i], GRAB_INACTIVE, 116) == KEY_OBSERVE);
+    }
+    for (unsigned i = 0; i < sizeof(untouched) / sizeof(untouched[0]); ++i) {
+        assert(!should_grab_source(untouched[i]));
+        assert(key_action(untouched[i], GRAB_INACTIVE, 116) == KEY_OBSERVE);
+        assert(key_action(untouched[i], GRAB_ACTIVE, 116) == KEY_OBSERVE);
+        assert(key_action(untouched[i], GRAB_ACTIVE, 115) == KEY_OBSERVE);
+    }
+    assert(!should_grab_source((InputSource)-1));
+    assert(!should_grab_source((InputSource)99));
 }
 
 int main(void) {
@@ -86,7 +111,8 @@ int main(void) {
     lease_requires_fresh_authenticated_heartbeat();
     sleep_and_clock_changes_cannot_extend_session();
     physical_volume_stays_paired_across_release_and_disconnect();
-    only_known_physical_input_is_blocked();
-    puts("PASS: identity, lease expiry, clock shifts, paired volume, phone bypass");
+    known_hardware_and_assistant_keys_are_blocked();
+    puts("PASS: exact input identities, finite leases, hardware/assistant key filtering, paired volume, phone bypass");
     return 0;
 }
+

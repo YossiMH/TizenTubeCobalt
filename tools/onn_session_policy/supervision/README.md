@@ -1,6 +1,6 @@
-# Disabled controller startup package
+# Controller supervision and liveness
 
-This directory is staged preparation. `service.json` has `activation: "disabled"`
+The checked-in configuration is a disabled template. `service.json` has `activation: "disabled"`
 and `recovery_mode: "observe"`. The Boot candidate lives here, outside
 `~/.termux/boot`. Validation and a disabled run cannot start the controller,
 contact the policy app, acquire a token, or wake the television.
@@ -47,16 +47,53 @@ bound. There is no PID-file kill, process-name kill, adoption, or global ADB sto
 Native EOF/lease expiry remains an independent fail-open path.
 
 A config change, including setting activation back to disabled, ends the current
-supervisor cleanly. `stop` stops the current supervisor; the config remains as
-written. If activation is enabled and the Boot hook remains installed, the next
-reboot can start it again. For a durable disable, set activation to disabled and
-remove only the hook installed from this package. The normal app `override`
-command is the appropriate way to end one session while retaining observation.
+supervisor cleanly. `stop` records a private durable `operator-stop.json` marker
+before stopping the owner. The configuration remains as written, but automatic
+`ensure` checks and boot `run` checks respect that marker. Only an explicit
+`start` removes it. The normal app `override` command remains the appropriate
+way to end one TV session while retaining observation; supervision never clears
+that canonical session decision.
+
+## Restart after supervisor loss
+
+The child-restart loop cannot repair the supervisor's own death. A boot-only
+launch can therefore leave the guard unavailable for days after Android kills
+that process, even though Termux itself remains open. `ensure` is an idempotent
+liveness operation for an independent Android keeper and the boot hook:
+
+```sh
+"$PY" "$SUP/supervise.py" --config "$SUP/service.json" ensure
+```
+
+It first asks the private live control socket for status. If the socket is
+stale, it checks the supervisor's exclusive ownership lock. It launches a new
+supervisor only when no owner exists. A separate `ensure.lock` serializes
+concurrent checks; the supervisor's original lock still arbitrates a concurrent
+manual run. An unresponsive live owner is reported without killing or adopting
+it. Cached PIDs and cached status never establish process ownership.
+
+The operation waits at most six seconds for the new supervisor to answer. Its
+result is `started`, `already_running`, `start_in_progress`, `start_pending`,
+`owner_unresponsive`, `start_failed`, `disabled`, or `operator_stopped`. A live
+supervisor response proves only supervisor liveness; the separate controller and
+native observer still need their normal readiness/provenance checks. It does not
+authorize playback, wake the TV, obtain a new token, clear a parent cancellation,
+or modify controller session state. `ensure-controller.sh` is a fixed no-argument
+entry point for the Android keeper.
+
+The boot template now calls `ensure`. **An independent liveness caller is still
+required** after boot: placing only this script in TermuxBoot does not cause it
+to run again after a future process kill. The Android guard may invoke the fixed
+script through Termux's permission-protected RUN_COMMAND service at a bounded
+cadence, and before morning startup when observer readiness is missing. The
+caller must use `ensure`, never `start`, and must wait for normal native readiness
+before issuing a fresh, short-lived startup authorization.
 
 ## Bounded diagnostics
 
-The private supervision state directory contains one lock, one live socket, a
+The private supervision state directory contains ownership and ensure locks, one live socket, a
 cached status snapshot, and two journals of at most three 64-KiB files each.
+An intentional service stop adds the small private operator-stop marker.
 `service.jsonl`, `.1`, and `.2` include the once-per-minute status audit.
 `events.jsonl`, `.1`, and `.2` retain startup, exit, backoff, session and input
 events without those routine audits. Each journal rotates independently, so
@@ -84,8 +121,14 @@ SUP=/data/data/com.termux/files/home/onn-policy-20261110/controller/supervision
 
 The second command reports `disabled` and exits. Tests exercise private config,
 bounded logs, restart delays, owned subprocess cleanup, and an isolated Unix
-control socket with an intentionally unavailable ADB executable. Those tests
-cannot start a real controller or contact a real Android device.
+control socket with an intentionally unavailable ADB executable. The isolated
+supervisor and ensure tests cannot start the production controller or contact a
+real Android device. They exercise concurrent ensure calls, an actual SIGKILL
+of an owned test supervisor with a stale socket left behind, automatic restart,
+and preservation of an intentional service stop. A separate existing
+signal-boundary test uses the real ADB transport for a read-only readiness check
+when available. Unix-socket tests are skipped on hosts whose sandbox forbids
+AF_UNIX; run those tests on Termux before deployment.
 
 After the separate real-input/playback/power/audio acceptance work succeeds,
 review the exact paths and existing private token in `service.json`. Activation
@@ -102,6 +145,7 @@ Once installed, live service controls use:
 ```sh
 "$PY" "$SUP/supervise.py" --config "$SUP/service.json" status
 "$PY" "$SUP/supervise.py" --config "$SUP/service.json" stop
+"$PY" "$SUP/supervise.py" --config "$SUP/service.json" start
 ```
 
 ## Input-origin evidence and allowed remaining checks
@@ -140,3 +184,4 @@ authorized phone action with the passive monitor, separately for Google TV and
 every direct-TV remote path. Unattributed direct-TV/voice/CEC power events remain
 unknown and do not gain the phone exemption. No physical-impossibility exception
 is asserted.
+
