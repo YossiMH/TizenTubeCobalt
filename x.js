@@ -205,7 +205,15 @@ function startupPlayInvalid(r,media){
       ||r.request!==S.morningHistoryRequest)return 'Morning startup request cancelled';
   if(w.document&&w.document.hidden)return 'Media window hidden';
   if(routeVideoId()!==r.video)return 'Media route changed';
-  if(mediaSource(media)!==r.source)return 'Media source changed';
+  var source=mediaSource(media);
+  if(r.appliedSource){
+    if(String(media.src||'')!==r.appliedSource)return 'Media source changed';
+    if(source===r.appliedSource){r.source=source;r.sourceAttribute=r.appliedSource;r.appliedSource=null}
+  }
+  if(!r.appliedSource&&String(media.src||'')!==r.sourceAttribute)return 'Media source changed';
+  if(source!==r.source)return 'Media source changed';
+  if(r.initialization&&(r.initialization.phase==='cancelled'||r.initialization.phase==='failed'))
+    return 'Media initialization cancelled';
   if(schoolBannerActive())return SCHOOL_BANNER_REASON;
   var expected=S.morningStartupLease.expected_video_id;
   if(expected&&expected!==r.video)return 'Morning candidate changed';
@@ -222,6 +230,7 @@ function flushMorningStartupPlays(){
     var decision=mediaDecision(r.video);
     if(decision==='closed'){cancelMorningStartupPlay(media,REASON);return}
     if(S.morningStartupLease.expected_video_id!==r.video||decision!=='open')return;
+    if((r.initialization&&r.initialization.phase!=='finished')||r.appliedSource)return;
     r.dispatched=true;noteMediaInitialization('startup_dispatch',r.video,'open');
     Promise.resolve().then(function(){
       var invalid=startupPlayInvalid(r,media);
@@ -245,8 +254,10 @@ function deferMorningStartupPlay(media,video,execute){
     cancelMorningStartupPlay(media,invalid||'Media route changed');
   }
   if(morningStartupDeferred.size>=16)return Promise.reject(new Error('Morning startup play queue is full'));
-  var lease=S.morningStartupLease;
+  var lease=S.morningStartupLease,initialization=mediaPending.get(media);
   r={video:video,source:mediaSource(media),href:String(w.location&&w.location.href||''),
+    sourceAttribute:String(media.src||''),appliedSource:null,
+    initialization:initialization&&initialization.video===video?initialization:null,
     epoch:lease.epoch,request:S.morningHistoryRequest,deadline:lease.deadline_elapsed,
     execute:execute,dispatched:false,cancelled:false,resolve:null,reject:null};
   r.promise=new Promise(function(resolve,reject){r.resolve=resolve;r.reject=reject});
@@ -779,7 +790,16 @@ function flushPendingMedia(){
     noteMediaInitialization('dispatch',r.video,decision);
     mediaPending.delete(media);r.phase='running';
     try{
-      if(r.source)r.source();
+      if(r.source){
+        // The startup play can precede ownership proof. Only the source write
+        // it was already waiting for may update its original source identity.
+        var startup=morningStartupDeferred.get(media);
+        var waiting=startup&&startup.initialization===r&&startup.video===r.video
+          &&startup.source===mediaSource(media)&&startup.sourceAttribute===String(media.src||'');
+        r.source();
+        if(waiting&&morningStartupDeferred.get(media)===startup)
+          startup.appliedSource=String(media.src||'');
+      }
       if(r.load)r.load();
       if(r.play)Promise.resolve(r.play()).then(r.resolve,r.reject);
       r.phase='finished';
