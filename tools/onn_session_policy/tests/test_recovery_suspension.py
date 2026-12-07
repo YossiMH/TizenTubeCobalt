@@ -15,7 +15,7 @@ from onn_session_policy.policy import (FaultFence, InputKey, Intent, Observer, P
     recovery_handoff_allowed, startup_context_allowed, suspend_recovery)
 from onn_session_policy.recovery_state import RecoveryStateStore, RecoveryStateError
 from test_morning_window import (starting, RUN, AndroidBoundary, ClientBoundary, MediaBoundary)
-from test_school_banner import ForwardBoundary, NativeBoundary, native_proof
+from test_school_banner import ForwardBoundary, NativeBoundary, native_proof, status_payload
 
 
 WALL = 1_800_000_000_000
@@ -271,6 +271,19 @@ class RecoverySuspensionControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.c.status()["recovery_suspended"])
         self.assertEqual(Intent.POWER_STOP, self.c.state.intent)
         self.assertFalse(guard_required(self.c.state, mono_ms(), wall_ms()))
+
+    async def test_idle_empty_session_on_phone_hotplug_keeps_hold_storage_available(self):
+        idle = status_payload(banner_phase="inactive", episode_phase="inactive", now=wall_ms())
+        idle["session"].update(id="", video_id="")
+        self.install(self.c, idle)
+        for prior_id in (None, "previous-run"):
+            with self.subTest(prior_id=prior_id):
+                prior = RecoveryHold(prior_id, wall_ms() - 1000, REASON) if prior_id else None
+                self.c.state = replace(self.c.state, recovery_hold=prior)
+                await self.c.on_native_recovery_suspended(1, REASON)
+                self.assertEqual(RecoveryStorage.READY, self.c.state.recovery_storage)
+                self.assertEqual(prior_id, self.c.state.recovery_hold.run_id)
+                self.assertEqual(self.c.state.recovery_hold, self.c.recovery_store.read())
 
     async def test_idle_hold_handoffs_at_genuine_starting_status_before_episode_exists(self):
         self.c.state = replace(self.c.state,
