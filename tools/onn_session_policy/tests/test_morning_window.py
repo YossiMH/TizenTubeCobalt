@@ -253,6 +253,34 @@ class MorningControllerTests(unittest.IsolatedAsyncioTestCase):
         await self.c._publish_morning_history()
         self.assertEqual([],self.c.media.calls);self.assertEqual("unavailable",self.client.events[-1]["state"])
         self.assertNotIn("progress",self.client.events[-1])
+    async def test_stale_launcher_gets_bounded_guard_probe_before_history(self):
+        raw = starting(now=wall_ms()-8000)
+        raw.update(foreground_package="com.google.android.apps.tv.launcherx", authentication="unknown")
+        self.install(raw)
+        await self.c._publish_morning_history()
+        await self.c._publish_morning_history()
+        self.assertEqual(["probe"], self.android.calls)
+        self.assertTrue(self.c.status_wakeup.is_set())
+        self.assertFalse(self.c.media.calls)
+        self.assertEqual("unavailable", self.client.events[-1]["state"])
+        raw.update(foreground_package=PLAYER, authentication="clear")
+        self.install(raw)
+        await self.c._publish_morning_history()
+        self.assertEqual(["probe"], self.android.calls)
+        self.assertEqual("ready", self.client.events[-1]["state"])
+    async def test_phone_while_refreshing_foreground_cancels_history(self):
+        raw = starting(now=wall_ms()-8000)
+        raw.update(foreground_package="com.google.android.apps.tv.launcherx", authentication="unknown")
+        self.install(raw)
+        async def probe(command):
+            self.assertEqual("probe", command)
+            await self.c.on_key(InputKey(Source.PHONE, 7, 116, 1, wall_ms()))
+            return raw
+        self.android.admin = probe
+        await self.c._publish_morning_history()
+        self.assertEqual(Intent.POWER_STOP, self.c.state.intent)
+        self.assertFalse(self.c.media.calls)
+        self.assertFalse(self.client.events)
     async def test_phone_during_cdp_cannot_publish_late_snapshot(self):
         async def cdp(function,*args):
             await self.c.on_key(InputKey(Source.PHONE,7,158,1,wall_ms()))
