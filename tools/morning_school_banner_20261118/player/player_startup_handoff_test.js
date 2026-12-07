@@ -60,7 +60,10 @@ function harness() {
     }
     load() { this.loadCalls++; }
     get src() { return this._src || ''; }
-    set src(value) { this._src = value; this.currentSrc = String(value); }
+    set src(value) {
+      this._src = value;
+      if (!this.delaySourceResolution) this.currentSrc = String(value);
+    }
     addEventListener(type, fn, capture) { listen(this.listeners, type, fn, capture); }
     emit(type) {
       emit(documentListeners, type, this, true);
@@ -123,6 +126,16 @@ async function queued(h) {
   equal(result.status, 'pending', 'startup-only request retains its original promise');
   return {media, result};
 }
+function queueUnknownOwner(h) {
+  h.state.liked.delete(A);
+  h.state.subs.add(ALLOWED);
+  h.lease();
+  const media = new h.Media();
+  media.src = 'blob:episode';
+  media.load();
+  const result = outcome(media.play());
+  return {media, result};
+}
 async function test(name, fn) {
   const start = checks;
   try { await fn(); results.push({name, status: 'passed', assertions: checks - start}); }
@@ -138,6 +151,54 @@ async function cancellation(name, cancel, restore = async () => {}) {
   });
 }
 (async function main() {
+  for (const candidateFirst of [false, true]) {
+    await test('same queued source survives ' + (candidateFirst ? 'candidate-first' : 'owner-first') + ' admission', async () => {
+      const h = harness(), {media, result} = queueUnknownOwner(h);
+      equal(media.src, '', 'source remains queued until its owner is known');
+      if (candidateFirst) h.lease(A);
+      h.state.v2c.set(A, ALLOWED);
+      if (candidateFirst) h.lease(A);
+      equal(media.playCalls, 0, 'selection cannot play the previous source while attachment is queued');
+      await h.advance(200);
+      equal(media.src, 'blob:episode', 'original authorized source attached');
+      equal(media.loadCalls, 1, 'original queued load ran once');
+      if (!candidateFirst) {
+        equal(result.status, 'pending', 'ownership alone cannot dispatch a startup play');
+        h.lease(A);
+      }
+      await h.advance(200);
+      equal(result.status, 'resolved', 'the original play promise completes');
+      equal(media.playCalls, 1, 'exact chosen source dispatched once');
+    });
+  }
+  await test('delayed currentSrc must resolve to the authorized source', async () => {
+    const h = harness(), {media, result} = queueUnknownOwner(h);
+    media.delaySourceResolution = true;
+    h.state.v2c.set(A, ALLOWED); h.lease(A); await h.advance(200);
+    equal(media.src, 'blob:episode', 'the authorized setter has run');
+    equal(media.currentSrc, 'blob:original', 'browser still reports the former selection');
+    equal(media.playCalls, 0, 'the former selection cannot start');
+    media.currentSrc = media.src;
+    await h.advance(200);
+    equal(result.status, 'resolved', 'resolved browser source permits the original play');
+    equal(media.playCalls, 1, 'play dispatched once');
+  });
+  for (const cancel of ['wrong owner', 'new source', 'parent pause', 'hidden', 'release', 'wrong candidate', 'unrelated currentSrc']) {
+    await test('queued source cannot revive after ' + cancel, async () => {
+      const h = harness(), {media, result} = queueUnknownOwner(h);
+      if (cancel === 'wrong owner') h.state.v2c.set(A, DENIED);
+      if (cancel === 'new source') media.src = 'blob:replacement';
+      if (cancel === 'parent pause') media.pause();
+      if (cancel === 'hidden') h.hidden(true);
+      if (cancel === 'release') h.api.setMorningStartupLease(0, '');
+      if (cancel === 'wrong candidate') h.lease(B);
+      if (cancel === 'unrelated currentSrc') media.currentSrc = 'blob:unrelated';
+      await h.advance(200);
+      h.hidden(false); h.state.v2c.set(A, ALLOWED); h.lease(A); await h.advance(200);
+      equal(result.status, 'rejected', 'original play remains rejected');
+      equal(media.playCalls, 0, 'no native play after cancellation');
+    });
+  }
   await test('exact candidate dispatches once after repeated empty renewals', async () => {
     const h = harness(), {media, result} = await queued(h);
     for (let n = 0; n < 3; n++) { await h.advance(200); h.lease(); await h.flush(); }
