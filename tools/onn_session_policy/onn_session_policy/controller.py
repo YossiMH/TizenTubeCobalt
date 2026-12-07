@@ -122,6 +122,7 @@ class Controller:
         self._school_lease_owner = None
         self._startup_lease_owner = None
         self._startup_history_state = "inactive"
+        self._next_history_probe_ms = 0
         self.media_evidence_source = "unobserved"
         self.debugger_forward = CobaltForward(android.prefix, config.debugger_port)
         self._last_forward_state = None
@@ -791,10 +792,13 @@ class Controller:
             return
         generation, observer_generation = self.state.phone_generation, self.state.observer_generation
         identity = (banner.run_id, banner.started_at_ms, banner.startup_deadline_ms)
+        recovery_generation = self.state.recovery_generation
         def allowed():
             current = self._morning_window(require_work=True)
-            return (current is not None and self.state.phone_generation == generation
+            return (not self.stop_requested.is_set() and current is not None
+                    and self.state.phone_generation == generation
                     and self.state.observer_generation == observer_generation
+                    and self.state.recovery_generation == recovery_generation
                     and (current.run_id, current.started_at_ms, current.startup_deadline_ms) == identity)
         result = {"state":"unavailable"}
         # Startup's helper and PIN activities may legitimately own the foreground.
@@ -811,6 +815,16 @@ class Controller:
                             result = await self._run_cdp(self.media.morning_history, *identity)
             except (AdapterError, OSError, ValueError, asyncio.TimeoutError):
                 result = {"state":"unavailable"}
+        elif wall_ms() >= banner.started_at_ms + 5000 and mono_ms() >= self._next_history_probe_ms:
+            # A launcher accessibility event can outlive the transition to Cobalt.
+            # Refresh Guard's own foreground observation after the startup PIN window.
+            # Its normal status loop remains the sole authority for the next attempt.
+            self._next_history_probe_ms = mono_ms() + 5000
+            try:
+                await self._fenced_admin("probe", allowed, asyncio.get_running_loop().time() + 4.0)
+                self.status_wakeup.set()
+            except (AdapterError, OSError, ValueError, asyncio.TimeoutError):
+                pass
         if not allowed():
             return
         event = {"type":"morning_history", "run_id":identity[0], "started_at_ms":identity[1],
