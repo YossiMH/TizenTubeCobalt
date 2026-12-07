@@ -472,7 +472,7 @@ def suspend_recovery(state, wall_ms, reason):
         raise ValueError("invalid recovery suspension reason")
     _integer(wall_ms, "recovery suspension time")
     previous = state.recovery_hold
-    identity = state.snapshot.session.id if state.snapshot else None
+    identity = (state.snapshot.session.id or None) if state.snapshot else None
     if identity is None and previous is not None:
         identity = previous.run_id
     since = max(wall_ms, previous.since_wall_ms if previous is not None else 0)
