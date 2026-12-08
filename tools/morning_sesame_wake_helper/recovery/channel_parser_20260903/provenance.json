@@ -1,0 +1,133 @@
+{
+  "schema": "tizentubecobalt-recovery-provenance/v1",
+  "prepared_utc": "2026-11-29T15:48:40.703139Z",
+  "source_archive": {
+    "name": "TizenTubeCobalt-unpublished-20261129.7z",
+    "sha256": "052c52bd5b90e4de94dfec6801fd64e711154cd2d80ba9cca0b084846f5b2cf7"
+  },
+  "original_authorship": "Unknown for recovered untracked files. Recovery documentation is authored now. Original file modification fields are recorded without converting them into Git author dates.",
+  "historical_anchor": {
+    "after": "2aa979d44889c9abd61673034de91f15d44032cd",
+    "before": "bd575dc447ef4537179dc9411662092cd3784707",
+    "subject": "Parse Android TV Sesame channel page",
+    "recorded_commit_time": "2026-09-03T22:06:34Z",
+    "basis": "Recovered method/test effects and embedded pins correspond to this published change; archive modification times are supporting unzoned observations."
+  },
+  "compared_remote_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+  "files": [
+    {
+      "archive_path": ".temp_patch_parser.py",
+      "sha256": "5b805fd68c214b097460e23e2b24d2790f0d33db068cfebb6241d5272d0289d2",
+      "bytes": 1990,
+      "observed_modified": "2026-09-03 14:05:59.3903042",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "Parse Android TV channel page data and decode escaped content for morning candidate selection.",
+      "artifact_path": "tools/morning_sesame_wake_helper/recovery/channel_parser_20260903/recipes/patch_parser.py",
+      "artifact_sha256": "29d9ccdcf5c0968044afa6a7fa9771f02d8fb02df7d544f4b9c8373e2af8de9f",
+      "transformations": [
+        {
+          "kind": "private_checkout_path",
+          "count": 1,
+          "change": "Absolute deleted checkout root becomes repository-relative dot; original suffix and historical target remain."
+        }
+      ],
+      "comparison": {
+        "archive_path": ".temp_patch_parser.py",
+        "archive_sha256": "5b805fd68c214b097460e23e2b24d2790f0d33db068cfebb6241d5272d0289d2",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+            "blob": "32b4af32d2182cf5b0bf93cae0b03b6e9b679b65",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/morning_sesame_wake_helper/WakeAndPlayActivity.java"
+          }
+        ],
+        "inserted_fragments": [
+          {
+            "fragment_sha256": "cc8fb1bd5823f19b89bd493b06ea2d01c7910359f650c28a3b44d4bbd7617eff",
+            "characters": 266,
+            "matches_current": [
+              {
+                "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+                "blob": "32b4af32d2182cf5b0bf93cae0b03b6e9b679b65"
+              }
+            ]
+          },
+          {
+            "fragment_sha256": "cdb7bc3c5386f723c491522deb9dee1f9d3d9461915676aaf84d1f30a767d301",
+            "characters": 112,
+            "matches_current": [
+              {
+                "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+                "blob": "32b4af32d2182cf5b0bf93cae0b03b6e9b679b65"
+              }
+            ]
+          },
+          {
+            "fragment_sha256": "caa088e6d5aa82899bfcd328128462a09455ef9d999d404f0d7b3944d0a5bb01",
+            "characters": 804,
+            "matches_current": [
+              {
+                "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+                "blob": "32b4af32d2182cf5b0bf93cae0b03b6e9b679b65"
+              }
+            ]
+          },
+          {
+            "fragment_sha256": "1a0faec17bce5ba9ad13a62753ffddf12635f713ca58865f14a1c8b3e58fa25c",
+            "characters": 753,
+            "matches_current": [
+              {
+                "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+                "blob": "32b4af32d2182cf5b0bf93cae0b03b6e9b679b65"
+              }
+            ]
+          }
+        ],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 266,
+            "matches": [
+              {
+                "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+                "blob": "d3005ca9a9cc653c00ded913880b1da10801ad4f",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/morning_sesame_wake_helper/WakeAndPlayActivity.java"
+              }
+            ]
+          },
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 112,
+            "matches": [
+              {
+                "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+                "blob": "d3005ca9a9cc653c00ded913880b1da10801ad4f",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/morning_sesame_wake_helper/WakeAndPlayActivity.java"
+              }
+            ]
+          },
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 804,
+            "matches": [
+              {
+                "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+                "blob": "d3005ca9a9cc653c00ded913880b1da10801ad4f",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/morning_sesame_wake_helper/WakeAndPlayActivity.java"
+              }
+            ]
+          }
+        ],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    }
+  ]
+}
