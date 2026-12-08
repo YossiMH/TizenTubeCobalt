@@ -1,0 +1,83 @@
+{
+  "source_archive": "052c52bd5b90e4de94dfec6801fd64e711154cd2d80ba9cca0b084846f5b2cf7",
+  "repository": "reisxd/TizenTube",
+  "tree": "f99945a84ff767bf14ad8c1146e8e3fd49a3d628",
+  "release": "v2.1.1",
+  "release_url": "https://github.com/reisxd/TizenTube/releases/tag/v2.1.1",
+  "downloaded_widget": {
+    "name": "TizenTubeOld.wgt",
+    "sha256": "97dd00e3229b47f9892586fcd35ae7f7c8812b18f4be749b19c57a75b9ed6344",
+    "bytes": 1482127,
+    "verification": "Archived SHA/size equal fresh GitHub release API digest/size."
+  },
+  "downloaded_source_proof": [
+    {
+      "path": ".temp/samsung-tv/upstream-build-service.js",
+      "blob": "5a6054c518fa053f1369ff4e6c68f98a5389f961",
+      "treeMatches": [
+        "standalone/service/build-service.js"
+      ],
+      "widgetMatches": [
+        "service/build-service.js"
+      ]
+    },
+    {
+      "path": ".temp/samsung-tv/upstream-build.yaml",
+      "blob": "9c4fb93781c103118ef3b5a469b25ded98fea132",
+      "treeMatches": [
+        ".github/workflows/build-release.yaml"
+      ],
+      "widgetMatches": []
+    },
+    {
+      "path": ".temp/samsung-tv/upstream-bundle.js",
+      "blob": "4aa9810b6af0ca883f0b6a6c65f9609e16ac92bb",
+      "treeMatches": [],
+      "widgetMatches": [
+        "service/dist/index.js"
+      ]
+    },
+    {
+      "path": ".temp/samsung-tv/upstream-config.xml",
+      "blob": "a7cd80c3b473ff2f37dfef1e04a7800eeeadca98",
+      "treeMatches": [],
+      "widgetMatches": [
+        "config.xml"
+      ]
+    },
+    {
+      "path": ".temp/samsung-tv/upstream-index.html",
+      "blob": "d3a0a82e6bf403fadbfab10140b411526b72df98",
+      "treeMatches": [
+        "standalone/index.html"
+      ],
+      "widgetMatches": [
+        "index.html"
+      ]
+    },
+    {
+      "path": ".temp/samsung-tv/upstream-injector.js",
+      "blob": "f1d2c87c3babcac4f44edf35308f314dd3d1fd32",
+      "treeMatches": [
+        "standalone/service/utils/injector.js"
+      ],
+      "widgetMatches": [
+        "service/utils/injector.js"
+      ]
+    },
+    {
+      "path": ".temp/samsung-tv/upstream-package.json",
+      "blob": "05fe79bf388ec22c3ba9351f1849aa49f7cc3f6b",
+      "treeMatches": [
+        "package.json"
+      ],
+      "widgetMatches": []
+    }
+  ],
+  "installation_guide": {
+    "path": "docs/README.md",
+    "blob": "f35580f64eb4a23bf86376d50d692cc5a79d71ed"
+  },
+  "samsung_sdk_reference": "https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html",
+  "conclusion": "These are research downloads. No custom restricted Samsung build or installation was produced in the recovered material."
+}

@@ -1,0 +1,6 @@
+/discovery.json
+/inspection.json
+/tv-current.json
+*.wgt
+*.local.json
+/private-output/

@@ -1,0 +1,67 @@
+{
+  "schema": "tizentubecobalt-recovery-provenance/v1",
+  "prepared_utc": "2026-11-29T15:48:40.703139Z",
+  "source_archive": {
+    "name": "TizenTubeCobalt-unpublished-20261129.7z",
+    "sha256": "052c52bd5b90e4de94dfec6801fd64e711154cd2d80ba9cca0b084846f5b2cf7"
+  },
+  "original_authorship": "Unknown for recovered untracked files. Recovery documentation is authored now. Original file modification fields are recorded without converting them into Git author dates.",
+  "historical_anchor": {
+    "after": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+    "before": "9539f5837f033c9ec8a1282879a13df48a60fb87",
+    "subject": "Merge-Onn-Cast-wake-handoff-fix",
+    "recorded_commit_time": "2026-09-18T00:30:55Z",
+    "basis": "Discovery and inspection JSON record UTC events on2026-10-25, after the Sep18 base and before the Oct30 next trunk commit. This task remains unfinished."
+  },
+  "compared_remote_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+  "files": [
+    {
+      "archive_path": ".temp/samsung-tv/plan.md",
+      "sha256": "c4029646e99e5397889ad17cd657e9ac9d604a9da8bf1c269908568a42370ec9",
+      "bytes": 1376,
+      "observed_modified": "2026-10-24 19:21:51.6799223",
+      "original_author": null,
+      "mtime_status": "No timezone encoded; internal UTC evidence timestamps establish investigation interval.",
+      "purpose": "Original unfinished installation plan.",
+      "artifact_path": "tools/samsung_tv/recovery/installation_20261025/plan.md",
+      "artifact_sha256": "c4029646e99e5397889ad17cd657e9ac9d604a9da8bf1c269908568a42370ec9",
+      "transformations": []
+    },
+    {
+      "archive_path": ".temp/samsung-tv/discover.mjs",
+      "sha256": "b60658bb68511262702da638d335cf62cbedc68aaecec15c164592f4238002ac",
+      "bytes": 2259,
+      "observed_modified": "2026-10-24 19:21:51.6805933",
+      "original_author": null,
+      "mtime_status": "No timezone encoded; internal UTC evidence timestamps establish investigation interval.",
+      "purpose": "Recovered discovery/inspection method with explicit private inputs.",
+      "artifact_path": "tools/samsung_tv/recovery/installation_20261025/discover.mjs",
+      "artifact_sha256": "649a72e70ddb8679074f58ba200636c1d684005acbef12cc453e19d4636b4dd0",
+      "transformations": [
+        {
+          "kind": "private_network_and_output",
+          "count": 5,
+          "change": "Replace concrete subnet, excluded host/interface and raw-output location with explicit environment parameters; scan/probe logic unchanged."
+        }
+      ]
+    },
+    {
+      "archive_path": ".temp/samsung-tv/inspect.mjs",
+      "sha256": "8ecc9819123b83f37b3f4124469d51436a99c5c43a466eac7be611b50b261e16",
+      "bytes": 1981,
+      "observed_modified": "2026-10-24 19:23:07.4701632",
+      "original_author": null,
+      "mtime_status": "No timezone encoded; internal UTC evidence timestamps establish investigation interval.",
+      "purpose": "Recovered discovery/inspection method with explicit private inputs.",
+      "artifact_path": "tools/samsung_tv/recovery/installation_20261025/inspect.mjs",
+      "artifact_sha256": "21652aad53d90bdf99b1f569c8a0d437658306d025167eaa09ff073715a02461",
+      "transformations": [
+        {
+          "kind": "private_network_and_output",
+          "count": 2,
+          "change": "Replace concrete TV address and raw-output location with explicit environment parameters; handshake and HTTP inspection logic unchanged."
+        }
+      ]
+    }
+  ]
+}
