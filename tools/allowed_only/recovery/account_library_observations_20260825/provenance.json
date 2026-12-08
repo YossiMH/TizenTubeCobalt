@@ -1,0 +1,18 @@
+{
+  "schema": "tizentubecobalt-recovery-provenance/v1",
+  "prepared_utc": "2026-11-29T15:48:40.703139Z",
+  "source_archive": {
+    "name": "TizenTubeCobalt-unpublished-20261129.7z",
+    "sha256": "052c52bd5b90e4de94dfec6801fd64e711154cd2d80ba9cca0b084846f5b2cf7"
+  },
+  "original_authorship": "Unknown for recovered untracked files. Recovery documentation is authored now. Original file modification fields are recorded without converting them into Git author dates.",
+  "historical_anchor": {
+    "after": "3f252b3abcfc28815a41f58edd43fb8f35f5189a",
+    "before": "c9de6e93bc5f4c57cdac73d12502aba80b452d6d",
+    "subject": "Require category provenance for account video authorization",
+    "recorded_commit_time": "2026-08-25T12:13:55Z",
+    "basis": "Recovered progress receipt names7078ae; Aug25 startup log and invalid screenshot belong to the same account-library investigation. Their exact running source HEAD is unknown. Place after the final published Aug25 account-library change, before Aug27 continuation."
+  },
+  "compared_remote_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+  "files": []
+}
