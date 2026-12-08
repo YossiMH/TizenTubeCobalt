@@ -1,0 +1,157 @@
+{
+  "schema": "tizentubecobalt-recovery-provenance/v1",
+  "prepared_utc": "2026-11-29T15:48:40.703139Z",
+  "source_archive": {
+    "name": "TizenTubeCobalt-unpublished-20261129.7z",
+    "sha256": "052c52bd5b90e4de94dfec6801fd64e711154cd2d80ba9cca0b084846f5b2cf7"
+  },
+  "original_authorship": "Unknown for recovered untracked files. Recovery documentation is authored now. Original file modification fields are recorded without converting them into Git author dates.",
+  "historical_anchor": {
+    "after": "eda637f7a250e1a30ad1805e738d9af61d0864a9",
+    "before": "92e8b852f351401f2984ab87dc4b8f103b9c05e9",
+    "subject": "Route unattended Morning Sesame launch through Key Guard",
+    "recorded_commit_time": "2026-09-04T15:38:20Z",
+    "basis": "Recovered method/test effects and embedded pins correspond to this published change; archive modification times are supporting unzoned observations."
+  },
+  "compared_remote_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+  "files": [
+    {
+      "archive_path": ".patch_morning_bal.py",
+      "sha256": "fadb576162401e83cec84fb5b65d48962308044f23e766b41f5cc32dd3733ef1",
+      "bytes": 4609,
+      "observed_modified": "2026-09-04 07:32:52.7480787",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "Route unattended scheduled run through the KeyGuard broadcast bridge instead of direct background activity launch.",
+      "artifact_path": "tools/morning_sesame_wake_helper/recovery/keyguard_launch_20260904/recipes/patch_morning_bal.py",
+      "artifact_sha256": "286131c6d789a55daef1189184b5f4c5fecffa432a70bf386ee8b5b5893b51b7",
+      "transformations": [
+        {
+          "kind": "private_checkout_path",
+          "count": 2,
+          "change": "Absolute deleted checkout root becomes repository-relative dot; original suffix and historical target remain."
+        }
+      ],
+      "comparison": {
+        "archive_path": ".patch_morning_bal.py",
+        "archive_sha256": "fadb576162401e83cec84fb5b65d48962308044f23e766b41f5cc32dd3733ef1",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/morning_sesame_wake_helper/AlarmReceiver.java",
+            "blob": "8d69576799a5e55afb84309ed7df264cac878979",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/morning_sesame_wake_helper/AlarmReceiver.java"
+          },
+          {
+            "path": "tools/onn_key_guard/src/dev/yossi/onnkeyguard/MorningPlaybackReceiver.java",
+            "blob": "9828fbfb6bcf995d1bce759808a33bbd5a51fd00",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/onn_key_guard/src/dev/yossi/onnkeyguard/MorningPlaybackReceiver.java"
+          }
+        ],
+        "inserted_fragments": [
+          {
+            "fragment_sha256": "69b29e63a822488e12982958cadbb4c3585506594aac0bbe5e22ff7e8099ee02",
+            "characters": 797,
+            "matches_current": []
+          },
+          {
+            "fragment_sha256": "91dc8735a5565d428a6709abe194e2003728f48ce0bd6c09ae651b20afac8826",
+            "characters": 467,
+            "matches_current": []
+          },
+          {
+            "fragment_sha256": "91f9499376a59e97d55f7cdb14f8d3863965c91bf3120080e9745d2ada1b8217",
+            "characters": 164,
+            "matches_current": [
+              {
+                "path": "tools/onn_key_guard/src/dev/yossi/onnkeyguard/MorningPlaybackReceiver.java",
+                "blob": "9828fbfb6bcf995d1bce759808a33bbd5a51fd00"
+              }
+            ]
+          },
+          {
+            "fragment_sha256": "66e88163cec54ee272903a397d6d71d4431293fc1ea721f5a5d03c9b20cd9ac7",
+            "characters": 340,
+            "matches_current": [
+              {
+                "path": "tools/onn_key_guard/src/dev/yossi/onnkeyguard/MorningPlaybackReceiver.java",
+                "blob": "9828fbfb6bcf995d1bce759808a33bbd5a51fd00"
+              }
+            ]
+          },
+          {
+            "fragment_sha256": "7bf109100fc4d312cbd296c5845a639185645e0efc1bcb3267659134bc5ad1fa",
+            "characters": 391,
+            "matches_current": []
+          }
+        ],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 391,
+            "matches": [
+              {
+                "path": "tools/morning_sesame_wake_helper/AlarmReceiver.java",
+                "blob": "1a8bbbebd3ae0264e66190d741928458d009b403",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/morning_sesame_wake_helper/AlarmReceiver.java"
+              }
+            ]
+          },
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 797,
+            "matches": [
+              {
+                "path": "tools/onn_key_guard/src/dev/yossi/onnkeyguard/MorningPlaybackReceiver.java",
+                "blob": "92f8ecda09dc10944a8633740392b777c07fb566",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/onn_key_guard/src/dev/yossi/onnkeyguard/MorningPlaybackReceiver.java"
+              }
+            ]
+          },
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 467,
+            "matches": [
+              {
+                "path": "tools/morning_sesame_wake_helper/AlarmReceiver.java",
+                "blob": "1a8bbbebd3ae0264e66190d741928458d009b403",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/morning_sesame_wake_helper/AlarmReceiver.java"
+              }
+            ]
+          },
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 164,
+            "matches": [
+              {
+                "path": "tools/onn_key_guard/src/dev/yossi/onnkeyguard/MorningPlaybackReceiver.java",
+                "blob": "92f8ecda09dc10944a8633740392b777c07fb566",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/onn_key_guard/src/dev/yossi/onnkeyguard/MorningPlaybackReceiver.java"
+              }
+            ]
+          },
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 340,
+            "matches": [
+              {
+                "path": "tools/onn_key_guard/src/dev/yossi/onnkeyguard/MorningPlaybackReceiver.java",
+                "blob": "92f8ecda09dc10944a8633740392b777c07fb566",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/onn_key_guard/src/dev/yossi/onnkeyguard/MorningPlaybackReceiver.java"
+              }
+            ]
+          }
+        ],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    }
+  ]
+}
