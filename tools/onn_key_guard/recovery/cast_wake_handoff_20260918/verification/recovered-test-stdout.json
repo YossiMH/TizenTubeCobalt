@@ -1,0 +1,174 @@
+{
+  "source_archive": "052c52bd5b90e4de94dfec6801fd64e711154cd2d80ba9cca0b084846f5b2cf7",
+  "records": [
+    {
+      "archive_path": ".s1.txt",
+      "sha256": "77c5b4920d3739a883b20fb7948e084827a41f4e1c7a0085f67311dc1f175210",
+      "size": 140,
+      "facts": [
+        {
+          "canonical_archive_path": ".s1.txt",
+          "exact_sha256": "77c5b4920d3739a883b20fb7948e084827a41f4e1c7a0085f67311dc1f175210",
+          "content": "[allowed-only] signed out: everything blocked (sign in to watch)\n[allowed-only] filter active\nAll TizenTube allowed-only unit tests passed.\n"
+        }
+      ]
+    },
+    {
+      "archive_path": ".s2.txt",
+      "sha256": "a7ab0f28cace10e5719832b6817583e0fa39895b7c03aaf18dc5e5fe37012d76",
+      "size": 172,
+      "facts": [
+        {
+          "canonical_archive_path": ".s2.txt",
+          "exact_sha256": "a7ab0f28cace10e5719832b6817583e0fa39895b7c03aaf18dc5e5fe37012d76",
+          "content": "[allowed-only] signed out: everything blocked (sign in to watch)\n[allowed-only] signed out: everything blocked (sign in to watch)\nAll TizenTube boot recovery tests passed.\n"
+        }
+      ]
+    },
+    {
+      "archive_path": ".s3.txt",
+      "sha256": "f8501a4011c091a015989b53cffd0a6176370b5005caf679270a2c8a32a92987",
+      "size": 43,
+      "facts": [
+        {
+          "canonical_archive_path": ".s3.txt",
+          "exact_sha256": "f8501a4011c091a015989b53cffd0a6176370b5005caf679270a2c8a32a92987",
+          "content": "All TizenTube visible status tests passed.\n"
+        }
+      ]
+    },
+    {
+      "archive_path": ".s4.txt",
+      "sha256": "5bab62185302d70e2a856355538a4a2f6012f6881baa5f2d06f09eaad81224e2",
+      "size": 50,
+      "facts": [
+        {
+          "canonical_archive_path": ".s4.txt",
+          "exact_sha256": "5bab62185302d70e2a856355538a4a2f6012f6881baa5f2d06f09eaad81224e2",
+          "content": "TizenTube patcher Evergreen safety tests passed.\r\n"
+        }
+      ]
+    },
+    {
+      "archive_path": ".s5.txt",
+      "sha256": "889bf1f7b6f0acc023d8a1c2589b1140b08ae2396c827efec4b1494253f9679e",
+      "size": 337,
+      "facts": [
+        {
+          "canonical_archive_path": ".s5.txt",
+          "exact_sha256": "889bf1f7b6f0acc023d8a1c2589b1140b08ae2396c827efec4b1494253f9679e",
+          "content": "WARNING: no Cobalt Evergreen update endpoint found to disable; build continues (counts={'package_ascii': 2, 'package_utf16': 1, 'label_ascii': 1, 'label_utf16': 1, 'polyfill': 1, 'signatures_removed': 0, 'upstream_script_redirect': 1, 'evergreen_update_urls_disabled': 0})\r\nAll APK patcher dex-integrity and loader-safety tests passed.\r\n"
+        }
+      ]
+    },
+    {
+      "archive_path": ".s6.txt",
+      "sha256": "e7871319ea71d2b0c11b744b772703610e257d3a1b05674e8b6ec47d23ed6c4c",
+      "size": 43,
+      "facts": [
+        {
+          "canonical_archive_path": ".s6.txt",
+          "exact_sha256": "e7871319ea71d2b0c11b744b772703610e257d3a1b05674e8b6ec47d23ed6c4c",
+          "content": "All release signing identity tests passed.\n"
+        }
+      ]
+    },
+    {
+      "archive_path": ".s7.txt",
+      "sha256": "ee18b56559738af566664f1616021aeaffb84499dd59b4fe2bed5dfb811bf168",
+      "size": 53,
+      "facts": [
+        {
+          "canonical_archive_path": ".s7.txt",
+          "exact_sha256": "ee18b56559738af566664f1616021aeaffb84499dd59b4fe2bed5dfb811bf168",
+          "content": "all allowed-only APK release-verifier tests passed.\r\n"
+        }
+      ]
+    },
+    {
+      "archive_path": ".test1.txt",
+      "sha256": "77c5b4920d3739a883b20fb7948e084827a41f4e1c7a0085f67311dc1f175210",
+      "size": 140,
+      "facts": [
+        {
+          "canonical_archive_path": ".s1.txt",
+          "exact_sha256": "77c5b4920d3739a883b20fb7948e084827a41f4e1c7a0085f67311dc1f175210",
+          "content": "[allowed-only] signed out: everything blocked (sign in to watch)\n[allowed-only] filter active\nAll TizenTube allowed-only unit tests passed.\n"
+        }
+      ]
+    },
+    {
+      "archive_path": ".test2.txt",
+      "sha256": "a7ab0f28cace10e5719832b6817583e0fa39895b7c03aaf18dc5e5fe37012d76",
+      "size": 172,
+      "facts": [
+        {
+          "canonical_archive_path": ".s2.txt",
+          "exact_sha256": "a7ab0f28cace10e5719832b6817583e0fa39895b7c03aaf18dc5e5fe37012d76",
+          "content": "[allowed-only] signed out: everything blocked (sign in to watch)\n[allowed-only] signed out: everything blocked (sign in to watch)\nAll TizenTube boot recovery tests passed.\n"
+        }
+      ]
+    },
+    {
+      "archive_path": ".test3.txt",
+      "sha256": "f8501a4011c091a015989b53cffd0a6176370b5005caf679270a2c8a32a92987",
+      "size": 43,
+      "facts": [
+        {
+          "canonical_archive_path": ".s3.txt",
+          "exact_sha256": "f8501a4011c091a015989b53cffd0a6176370b5005caf679270a2c8a32a92987",
+          "content": "All TizenTube visible status tests passed.\n"
+        }
+      ]
+    },
+    {
+      "archive_path": ".test4.txt",
+      "sha256": "5bab62185302d70e2a856355538a4a2f6012f6881baa5f2d06f09eaad81224e2",
+      "size": 50,
+      "facts": [
+        {
+          "canonical_archive_path": ".s4.txt",
+          "exact_sha256": "5bab62185302d70e2a856355538a4a2f6012f6881baa5f2d06f09eaad81224e2",
+          "content": "TizenTube patcher Evergreen safety tests passed.\r\n"
+        }
+      ]
+    },
+    {
+      "archive_path": ".test5.txt",
+      "sha256": "889bf1f7b6f0acc023d8a1c2589b1140b08ae2396c827efec4b1494253f9679e",
+      "size": 337,
+      "facts": [
+        {
+          "canonical_archive_path": ".s5.txt",
+          "exact_sha256": "889bf1f7b6f0acc023d8a1c2589b1140b08ae2396c827efec4b1494253f9679e",
+          "content": "WARNING: no Cobalt Evergreen update endpoint found to disable; build continues (counts={'package_ascii': 2, 'package_utf16': 1, 'label_ascii': 1, 'label_utf16': 1, 'polyfill': 1, 'signatures_removed': 0, 'upstream_script_redirect': 1, 'evergreen_update_urls_disabled': 0})\r\nAll APK patcher dex-integrity and loader-safety tests passed.\r\n"
+        }
+      ]
+    },
+    {
+      "archive_path": ".test6.txt",
+      "sha256": "e7871319ea71d2b0c11b744b772703610e257d3a1b05674e8b6ec47d23ed6c4c",
+      "size": 43,
+      "facts": [
+        {
+          "canonical_archive_path": ".s6.txt",
+          "exact_sha256": "e7871319ea71d2b0c11b744b772703610e257d3a1b05674e8b6ec47d23ed6c4c",
+          "content": "All release signing identity tests passed.\n"
+        }
+      ]
+    },
+    {
+      "archive_path": ".testout.txt",
+      "sha256": "77c5b4920d3739a883b20fb7948e084827a41f4e1c7a0085f67311dc1f175210",
+      "size": 140,
+      "facts": [
+        {
+          "canonical_archive_path": ".s1.txt",
+          "exact_sha256": "77c5b4920d3739a883b20fb7948e084827a41f4e1c7a0085f67311dc1f175210",
+          "content": "[allowed-only] signed out: everything blocked (sign in to watch)\n[allowed-only] filter active\nAll TizenTube allowed-only unit tests passed.\n"
+        }
+      ]
+    }
+  ],
+  "limits": "Recovered stdout only. Original command lines and exact tested source revision were not captured. No new execution or acceptance claim."
+}

@@ -1,0 +1,122 @@
+{
+  "source_archive": "052c52bd5b90e4de94dfec6801fd64e711154cd2d80ba9cca0b084846f5b2cf7",
+  "images": [
+    {
+      "archive_path": ".temp_library.png",
+      "sha256": "deb1fa7a09a3d1d65a99c78ce2aa5151202a255fd7b44d8d84f1d54fa222f087",
+      "bytes": 764769,
+      "observed_modified": "2026-09-17 16:44:05.1765698",
+      "disposition": "preserve_sanitized_observation_and_private_original",
+      "reason": "Visually reviewed screenshot: Home view with account identity and recommendations; navigation structure visible. Raw pixels include account-linked activity, avatar or selected media and must stay out of Git.",
+      "proof": [
+        {
+          "review": "original image visually inspected",
+          "observation": "Home view with account identity and recommendations; navigation structure visible."
+        }
+      ]
+    },
+    {
+      "archive_path": ".temp_library2.png",
+      "sha256": "2bc5b92cd8f1ab16ca4d00f62ec0c75faba1894e4a1a459d4e6092cd4bab69bf",
+      "bytes": 1472071,
+      "observed_modified": "2026-09-17 16:44:24.6937309",
+      "disposition": "preserve_sanitized_observation_and_private_original",
+      "reason": "Visually reviewed screenshot: Subscriptions view with account avatar, channel list and recommended video cards. Raw pixels include account-linked activity, avatar or selected media and must stay out of Git.",
+      "proof": [
+        {
+          "review": "original image visually inspected",
+          "observation": "Subscriptions view with account avatar, channel list and recommended video cards."
+        }
+      ]
+    },
+    {
+      "archive_path": ".temp_library3.png",
+      "sha256": "cc8968c4ec585581074c6e84b76787f2d3c2be886e52831381ff01710976313c",
+      "bytes": 833513,
+      "observed_modified": "2026-09-17 16:44:43.8536070",
+      "disposition": "preserve_sanitized_observation_and_private_original",
+      "reason": "Visually reviewed screenshot: Library view with History selected; account viewing history and category tabs visible. Raw pixels include account-linked activity, avatar or selected media and must stay out of Git.",
+      "proof": [
+        {
+          "review": "original image visually inspected",
+          "observation": "Library view with History selected; account viewing history and category tabs visible."
+        }
+      ]
+    },
+    {
+      "archive_path": ".temp_playlist_nav.png",
+      "sha256": "deb1fa7a09a3d1d65a99c78ce2aa5151202a255fd7b44d8d84f1d54fa222f087",
+      "bytes": 764769,
+      "observed_modified": "2026-09-17 16:43:39.0356889",
+      "disposition": "discard_after_canonical_image_preserved",
+      "reason": "Exact SHA-256 and size duplicate of a reviewed screenshot; retain one private original and map both observed filenames/timestamps in the receipt.",
+      "proof": [
+        {
+          "target": ".temp_library.png",
+          "sha256": "deb1fa7a09a3d1d65a99c78ce2aa5151202a255fd7b44d8d84f1d54fa222f087",
+          "size": 764769,
+          "exact_sha256_and_size_match": true
+        }
+      ]
+    },
+    {
+      "archive_path": ".temp_playlist_screen.png",
+      "sha256": "779f61102a09bd889e97432457392a7f0eff048d7ccf3b58d80ba4ab0fca4d31",
+      "bytes": 186803,
+      "observed_modified": "2026-09-17 16:41:47.6889545",
+      "disposition": "preserve_sanitized_observation_and_private_original",
+      "reason": "Visually reviewed screenshot: Home/recommendations view while central content is mostly empty; account avatar visible. Raw pixels include account-linked activity, avatar or selected media and must stay out of Git.",
+      "proof": [
+        {
+          "review": "original image visually inspected",
+          "observation": "Home/recommendations view while central content is mostly empty; account avatar visible."
+        }
+      ]
+    },
+    {
+      "archive_path": ".temp_playlists.png",
+      "sha256": "cc8968c4ec585581074c6e84b76787f2d3c2be886e52831381ff01710976313c",
+      "bytes": 833513,
+      "observed_modified": "2026-09-17 16:45:02.9990492",
+      "disposition": "discard_after_canonical_image_preserved",
+      "reason": "Exact SHA-256 and size duplicate of a reviewed screenshot; retain one private original and map both observed filenames/timestamps in the receipt.",
+      "proof": [
+        {
+          "target": ".temp_library3.png",
+          "sha256": "cc8968c4ec585581074c6e84b76787f2d3c2be886e52831381ff01710976313c",
+          "size": 833513,
+          "exact_sha256_and_size_match": true
+        }
+      ]
+    },
+    {
+      "archive_path": ".temp_playlists2.png",
+      "sha256": "096df7f09c4ee27a2b64a819f655c7bf218f43ddf5c469d2817bef427165df13",
+      "bytes": 1785419,
+      "observed_modified": "2026-09-17 16:45:22.5879227",
+      "disposition": "preserve_sanitized_observation_and_private_original",
+      "reason": "Visually reviewed screenshot: Watch later view with saved media cards and focus outline. Raw pixels include account-linked activity, avatar or selected media and must stay out of Git.",
+      "proof": [
+        {
+          "review": "original image visually inspected",
+          "observation": "Watch later view with saved media cards and focus outline."
+        }
+      ]
+    },
+    {
+      "archive_path": ".temp_saved_playlists.png",
+      "sha256": "6469f17ed1a03060aa5b0306290aaf944552c115a57db2cc116475109ff564b1",
+      "bytes": 1637555,
+      "observed_modified": "2026-09-17 16:45:53.1055538",
+      "disposition": "preserve_sanitized_observation_and_private_original",
+      "reason": "Visually reviewed screenshot: Playlists view with six saved-playlist cards and item-count badges. Raw pixels include account-linked activity, avatar or selected media and must stay out of Git.",
+      "proof": [
+        {
+          "review": "original image visually inspected",
+          "observation": "Playlists view with six saved-playlist cards and item-count badges."
+        }
+      ]
+    }
+  ],
+  "raw_retention": "Seven unique screenshots across the August/September groups remain private external evidence. Filenames and observed modification times are retained; no exact running source HEAD is invented."
+}
