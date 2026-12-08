@@ -29,6 +29,33 @@ def configuration(directory):
 
 
 class SupervisionTests(unittest.TestCase):
+    def test_reconnect_only_sole_enrolled_offline_transport(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        header = b"List of devices attached\n"
+        def result(stdout=b"", stderr=b"", returncode=0):
+            return subprocess.CompletedProcess([], returncode, stdout, stderr)
+        def check(rows, state, want, stop=False, serial="emulator-5554"):
+            cfg = SimpleNamespace(serial=serial, adb="/test/adb")
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                if stop:
+                    service.record_operator_stop(root)
+                with patch.object(service.subprocess, "run", side_effect=[
+                    result(header + rows), state, result()
+                ]) as run:
+                    self.assertEqual(want, service.recover_local_offline_transport(cfg, root))
+                    cmds = [c.args[0] for c in run.call_args_list]
+                    self.assertEqual(want, any(x[-2:] == ["reconnect", "offline"] for x in cmds))
+        check(b"emulator-5554\toffline\n", result(stderr=b"error: device offline", returncode=1), True)
+        check(b"emulator-5554\toffline\n", result(b"offline\n"), True)
+        for rows in (b"emulator-5554\tdevice\n", b"emulator-5554\tunauthorized\n",
+                     b"emulator-5554\toffline\nother\tdevice\n", b"other\toffline\n", b""):
+            check(rows, result(b"offline"), False)
+        check(b"emulator-5554\toffline\n", result(b"device"), False)
+        check(b"emulator-5554\toffline\n", result(b"offline"), False, stop=True)
+        check(b"emulator-5554\toffline\n", result(b"offline"), False, serial="other")
+
     def require_unix_socket(self):
         try:
             probe=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);probe.close()
