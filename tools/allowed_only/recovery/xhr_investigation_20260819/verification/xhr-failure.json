@@ -1,0 +1,18 @@
+{
+  "source_archive": "052c52bd5b90e4de94dfec6801fd64e711154cd2d80ba9cca0b084846f5b2cf7",
+  "records": [
+    {
+      "archive_path": "xjs.err",
+      "sha256": "9ad141739b2322ecfbfd5e000027748256cee2d8710e7a842adeeae4e56f3dba",
+      "error": "SyntaxError: Unexpected token try",
+      "source_line": 37,
+      "node_version": "v25.2.1"
+    },
+    {
+      "archive_path": "tvhtml.txt",
+      "sha256": "6b792787c5966eb8fe06aef41887937c34b52493c6c22cb2cbb709ab39550e08",
+      "visible_message": "You are being directed to youtube.com. For a better experience, check your device’s app store for the official YouTube app."
+    }
+  ],
+  "interpretation": "These observations preserve failed/restricted startup conditions, not successful filtering acceptance."
+}
