@@ -375,6 +375,39 @@ def query_control(config, command, timeout=2):
         connection.close()
 
 
+def recover_local_offline_transport(config, directory):
+    """Recover only the enrolled local, sole, already-offline ADB transport.
+
+    The Android keeper calls ensure once per minute. A running controller
+    can otherwise remain unable to attach its native observer indefinitely.
+    Never reset the server, touch an online/unauthorized transport, or launch
+    a session. The ensure ownership lock serializes these attempts.
+    """
+    if config.serial != "emulator-5554" or operator_stopped(directory):
+        return False
+    def adb(*args):
+        return subprocess.run([config.adb, *args], stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=4)
+    try:
+        devices = adb("devices")
+        if devices.returncode != 0:
+            return False
+        rows = [line.split() for line in devices.stdout.splitlines()
+                if line.strip()]
+        if rows != [[b"List", b"of", b"devices", b"attached"],
+                    [b"emulator-5554", b"offline"]]:
+            return False
+        state = adb("-s", config.serial, "get-state")
+        if state.stdout.strip() != b"offline" and b"device offline" not in state.stderr:
+            return False
+        if operator_stopped(directory):
+            return False
+        result = adb("reconnect", "offline")
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def ensure(config, config_path, *, explicit_start=False):
     """Restart missing supervision only; never launch or override a TV session.
 
@@ -397,6 +430,7 @@ def ensure(config, config_path, *, explicit_start=False):
                 (directory / STOP_MARKER).unlink()
         elif operator_stopped(directory):
             return {"schema": 1, "result": "operator_stopped"}
+        recover_local_offline_transport(config, directory)
         try:
             status = query_control(config, "status", timeout=0.5)
             return {"schema": 1, "result": "already_running", "status": status}
