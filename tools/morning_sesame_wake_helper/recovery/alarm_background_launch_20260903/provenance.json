@@ -1,0 +1,128 @@
+{
+  "schema": "tizentubecobalt-recovery-provenance/v1",
+  "prepared_utc": "2026-11-29T15:48:40.703139Z",
+  "source_archive": {
+    "name": "TizenTubeCobalt-unpublished-20261129.7z",
+    "sha256": "052c52bd5b90e4de94dfec6801fd64e711154cd2d80ba9cca0b084846f5b2cf7"
+  },
+  "original_authorship": "Unknown for recovered untracked files. Recovery documentation is authored now. Original file modification fields are recorded without converting them into Git author dates.",
+  "historical_anchor": {
+    "after": "57b4d935892f1258d33f57ce9ba02941afccaf86",
+    "before": "28eccd1ca7d500cebb4ce2b1eb08ea17f1c654e9",
+    "subject": "Allow exact alarm background launch",
+    "recorded_commit_time": "2026-09-03T21:57:33Z",
+    "basis": "Recovered method/test effects and embedded pins correspond to this published change; archive modification times are supporting unzoned observations."
+  },
+  "compared_remote_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+  "files": [
+    {
+      "archive_path": ".temp_patch_alarm_bal.py",
+      "sha256": "05270d03825b6fee1b96fb8fc02014ce71a5dea85b65a000a3e3e1911ac243bc",
+      "bytes": 2311,
+      "observed_modified": "2026-09-03 13:55:11.1564914",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "Attempt Android background-activity-launch options for alarm PendingIntent; later trusted-receiver design superseded this intermediate approach.",
+      "artifact_path": "tools/morning_sesame_wake_helper/recovery/alarm_background_launch_20260903/recipes/patch_alarm_bal.py",
+      "artifact_sha256": "c172b8780b9df16003543b4444c2db28d12d8a18f310c0d0f1e76a90572705d4",
+      "transformations": [
+        {
+          "kind": "private_checkout_path",
+          "count": 1,
+          "change": "Absolute deleted checkout root becomes repository-relative dot; original suffix and historical target remain."
+        }
+      ],
+      "comparison": {
+        "archive_path": ".temp_patch_alarm_bal.py",
+        "archive_sha256": "05270d03825b6fee1b96fb8fc02014ce71a5dea85b65a000a3e3e1911ac243bc",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+            "blob": "32b4af32d2182cf5b0bf93cae0b03b6e9b679b65",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/morning_sesame_wake_helper/WakeAndPlayActivity.java"
+          }
+        ],
+        "inserted_fragments": [
+          {
+            "fragment_sha256": "06de040d3793b05eff0921eba1bd01a9cb55b651b7c727128b725d004ba1dc09",
+            "characters": 97,
+            "matches_current": []
+          },
+          {
+            "fragment_sha256": "91fda4b7fa0f8eaf0810b329b15a74cb75cba314bf23c2d7cffed18b423366ed",
+            "characters": 145,
+            "matches_current": []
+          },
+          {
+            "fragment_sha256": "b1475c2b22e92a59fb05c090d7a358abfeae331ad7a9d9e837bbe6b18b383459",
+            "characters": 103,
+            "matches_current": []
+          },
+          {
+            "fragment_sha256": "ab21fde1926db920ae39bb83cefa3aa12d367e758d49758b4225780ff344f9f0",
+            "characters": 813,
+            "matches_current": []
+          },
+          {
+            "fragment_sha256": "df446cb7267d4a6878c9005f7b64e36dcd52a35ffa48350a4c59ebf8a7021293",
+            "characters": 727,
+            "matches_current": []
+          }
+        ],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    },
+    {
+      "archive_path": ".temp_patch_alarm_bal2.py",
+      "sha256": "b24e266e9ca6ad79aeb2960cb63a060eae974daf618435358c5a39cfdb6deb50",
+      "bytes": 1208,
+      "observed_modified": "2026-09-03 13:56:20.4075900",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "Second insertion attempt for alarmActivityPendingIntent helper, useful evidence of the intermediate background-launch approach.",
+      "artifact_path": "tools/morning_sesame_wake_helper/recovery/alarm_background_launch_20260903/recipes/patch_alarm_bal2.py",
+      "artifact_sha256": "0939c47760044ad17bf1226549979a3b948279eb039e51c3781ee63eff5224a5",
+      "transformations": [
+        {
+          "kind": "private_checkout_path",
+          "count": 1,
+          "change": "Absolute deleted checkout root becomes repository-relative dot; original suffix and historical target remain."
+        }
+      ],
+      "comparison": {
+        "archive_path": ".temp_patch_alarm_bal2.py",
+        "archive_sha256": "b24e266e9ca6ad79aeb2960cb63a060eae974daf618435358c5a39cfdb6deb50",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+            "blob": "32b4af32d2182cf5b0bf93cae0b03b6e9b679b65",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/morning_sesame_wake_helper/WakeAndPlayActivity.java"
+          }
+        ],
+        "inserted_fragments": [
+          {
+            "fragment_sha256": "ab21fde1926db920ae39bb83cefa3aa12d367e758d49758b4225780ff344f9f0",
+            "characters": 813,
+            "matches_current": []
+          },
+          {
+            "fragment_sha256": "df446cb7267d4a6878c9005f7b64e36dcd52a35ffa48350a4c59ebf8a7021293",
+            "characters": 727,
+            "matches_current": []
+          }
+        ],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    }
+  ]
+}
