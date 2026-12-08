@@ -1,0 +1,529 @@
+{
+  "schema": "tizentubecobalt-recovery-provenance/v1",
+  "prepared_utc": "2026-11-29T15:48:40.703139Z",
+  "source_archive": {
+    "name": "TizenTubeCobalt-unpublished-20261129.7z",
+    "sha256": "052c52bd5b90e4de94dfec6801fd64e711154cd2d80ba9cca0b084846f5b2cf7"
+  },
+  "original_authorship": "Unknown for recovered untracked files. Recovery documentation is authored now. Original file modification fields are recorded without converting them into Git author dates.",
+  "historical_anchor": {
+    "after": "7fed17fc95e4e7c05840498bb9605bec907bff75",
+    "before": "eda637f7a250e1a30ad1805e738d9af61d0864a9",
+    "subject": "Tighten cold-start DOM authorization",
+    "recorded_commit_time": "2026-09-04T11:08:31Z",
+    "basis": "Recovered method/test effects and embedded pins correspond to this published change; archive modification times are supporting unzoned observations."
+  },
+  "compared_remote_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+  "files": [
+    {
+      "archive_path": ".temp_click_home.py",
+      "sha256": "0ef9a2db90cffab3a2736eb6985ca6c045da39852c9be9a437564678e5d5b3af",
+      "bytes": 589,
+      "observed_modified": "2026-09-04 02:40:57.0042781",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "CDP Home navigation helper. Redundant with generic label navigation after supplying Home; retain mapping to the generalized helper.",
+      "artifact_path": "tools/allowed_only/recovery/cold_start_authorization_20260904/recipes/click_home.py",
+      "artifact_sha256": "0ef9a2db90cffab3a2736eb6985ca6c045da39852c9be9a437564678e5d5b3af",
+      "transformations": [],
+      "comparison": {
+        "archive_path": ".temp_click_home.py",
+        "archive_sha256": "0ef9a2db90cffab3a2736eb6985ca6c045da39852c9be9a437564678e5d5b3af",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/onn_session_policy/onn_session_policy/debugger_forward.py",
+            "blob": "c1640182cd411f36dac84be66a41d5b46c652720",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/onn_session_policy/onn_session_policy/debugger_forward.py"
+          },
+          {
+            "path": "x.js",
+            "blob": "b7b94a9c9ef208d5736751cfb4a22bb6a9d8ab8f",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/x.js"
+          }
+        ],
+        "inserted_fragments": [],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    },
+    {
+      "archive_path": ".temp_click_nav.py",
+      "sha256": "0f04a2f8bffa9c918ab87017ed4872b8cf312c976d3b6ca9016ecf888bf6201f",
+      "bytes": 694,
+      "observed_modified": "2026-09-04 02:41:53.0145308",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "CDP navigation by caller-supplied aria label.",
+      "artifact_path": "tools/allowed_only/recovery/cold_start_authorization_20260904/recipes/click_nav.py",
+      "artifact_sha256": "0f04a2f8bffa9c918ab87017ed4872b8cf312c976d3b6ca9016ecf888bf6201f",
+      "transformations": [],
+      "comparison": {
+        "archive_path": ".temp_click_nav.py",
+        "archive_sha256": "0f04a2f8bffa9c918ab87017ed4872b8cf312c976d3b6ca9016ecf888bf6201f",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/onn_session_policy/onn_session_policy/debugger_forward.py",
+            "blob": "c1640182cd411f36dac84be66a41d5b46c652720",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/onn_session_policy/onn_session_policy/debugger_forward.py"
+          },
+          {
+            "path": "x.js",
+            "blob": "b7b94a9c9ef208d5736751cfb4a22bb6a9d8ab8f",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/x.js"
+          }
+        ],
+        "inserted_fragments": [],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    },
+    {
+      "archive_path": ".temp_direct_pin_patch.py",
+      "sha256": "75b27b8aaff4d47d12df664d1cf9325d270586eaacb3837d66e32e50d1e08f6c",
+      "bytes": 1901,
+      "observed_modified": "2026-09-04 03:17:20.7801237",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "Patch stored APK native bytes directly, maintain local/central ZIP CRC, and validate CRC and expected pin counts.",
+      "artifact_path": "tools/allowed_only/recovery/cold_start_authorization_20260904/recipes/direct_pin_patch.py",
+      "artifact_sha256": "eccffe6c8010342ec28f75c945359c93edf51671af28a5738e4703525d0c111e",
+      "transformations": [
+        {
+          "kind": "private_checkout_path",
+          "count": 2,
+          "change": "Absolute deleted checkout root becomes repository-relative dot; original suffix and historical target remain."
+        }
+      ],
+      "comparison": {
+        "archive_path": ".temp_direct_pin_patch.py",
+        "archive_sha256": "75b27b8aaff4d47d12df664d1cf9325d270586eaacb3837d66e32e50d1e08f6c",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/patch_allowed_only_apk.py",
+            "blob": "6ee21c3fd890f52d980733688a158393fab39ad9",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/patch_allowed_only_apk.py"
+          },
+          {
+            "path": "tools/verify_allowed_only_apk.py",
+            "blob": "73227ab6c20590be1c9b7f39689bbfa39ce7eb43",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/verify_allowed_only_apk.py"
+          }
+        ],
+        "inserted_fragments": [],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    },
+    {
+      "archive_path": ".temp_direct_pin_patch_inplace.py",
+      "sha256": "589430a70596d8007a95076dac559f747c454f96c0713473bd2e3d1f869fe073",
+      "bytes": 2180,
+      "observed_modified": "2026-09-04 03:22:31.3087428",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "In-place mmap variation of the native pin patch with explicit scratch-file moves/deletes; retain algorithm and validation as a historical recipe, never run against recovered inputs.",
+      "artifact_path": "tools/allowed_only/recovery/cold_start_authorization_20260904/recipes/direct_pin_patch_inplace.py",
+      "artifact_sha256": "1eb2927889cd88d0289ebaeb7f7502bfb1bb3b6e7552af18949ad09199e91116",
+      "transformations": [
+        {
+          "kind": "line_endings",
+          "count": 70,
+          "change": "CRLF to repository LF convention"
+        },
+        {
+          "kind": "private_checkout_path",
+          "count": 1,
+          "change": "Absolute deleted checkout root becomes repository-relative dot; original suffix and historical target remain."
+        }
+      ],
+      "comparison": {
+        "archive_path": ".temp_direct_pin_patch_inplace.py",
+        "archive_sha256": "589430a70596d8007a95076dac559f747c454f96c0713473bd2e3d1f869fe073",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/patch_allowed_only_apk.py",
+            "blob": "6ee21c3fd890f52d980733688a158393fab39ad9",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/patch_allowed_only_apk.py"
+          },
+          {
+            "path": "tools/verify_allowed_only_apk.py",
+            "blob": "73227ab6c20590be1c9b7f39689bbfa39ce7eb43",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/verify_allowed_only_apk.py"
+          }
+        ],
+        "inserted_fragments": [],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    },
+    {
+      "archive_path": ".temp_eval_expr.py",
+      "sha256": "9eb1ca9c580964af65a37967550a90ee6c104f26fdffacace14c73e027563a50",
+      "bytes": 491,
+      "observed_modified": "2026-09-04 02:43:48.0003283",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "General localhost CDP Runtime.evaluate helper; consolidate shared websocket transport from diagnostic variants.",
+      "artifact_path": "tools/allowed_only/recovery/cold_start_authorization_20260904/recipes/eval_expr.py",
+      "artifact_sha256": "9eb1ca9c580964af65a37967550a90ee6c104f26fdffacace14c73e027563a50",
+      "transformations": [],
+      "comparison": {
+        "archive_path": ".temp_eval_expr.py",
+        "archive_sha256": "9eb1ca9c580964af65a37967550a90ee6c104f26fdffacace14c73e027563a50",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/onn_session_policy/onn_session_policy/debugger_forward.py",
+            "blob": "c1640182cd411f36dac84be66a41d5b46c652720",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/onn_session_policy/onn_session_policy/debugger_forward.py"
+          },
+          {
+            "path": "x.js",
+            "blob": "b7b94a9c9ef208d5736751cfb4a22bb6a9d8ab8f",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/x.js"
+          }
+        ],
+        "inserted_fragments": [],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    },
+    {
+      "archive_path": ".temp_eval_home.py",
+      "sha256": "506a2e3859bfe0bf8ed091d8dedfad5d43e6563e2aeb9c8fe9c99091cb226bd2",
+      "bytes": 1123,
+      "observed_modified": "2026-09-04 02:34:55.2939304",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "Inspect tile text/layout and allowed-only readiness on Home; historical diagnostic method, no captured account data embedded.",
+      "artifact_path": "tools/allowed_only/recovery/cold_start_authorization_20260904/recipes/eval_home.py",
+      "artifact_sha256": "506a2e3859bfe0bf8ed091d8dedfad5d43e6563e2aeb9c8fe9c99091cb226bd2",
+      "transformations": [],
+      "comparison": {
+        "archive_path": ".temp_eval_home.py",
+        "archive_sha256": "506a2e3859bfe0bf8ed091d8dedfad5d43e6563e2aeb9c8fe9c99091cb226bd2",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/onn_session_policy/onn_session_policy/debugger_forward.py",
+            "blob": "c1640182cd411f36dac84be66a41d5b46c652720",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/onn_session_policy/onn_session_policy/debugger_forward.py"
+          },
+          {
+            "path": "x.js",
+            "blob": "b7b94a9c9ef208d5736751cfb4a22bb6a9d8ab8f",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/x.js"
+          }
+        ],
+        "inserted_fragments": [],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    },
+    {
+      "archive_path": ".temp_eval_nav.py",
+      "sha256": "ef0ae53c4aea824f96772e409bd5a5042e30ee804ec1e29cb006512e88035d9a",
+      "bytes": 864,
+      "observed_modified": "2026-09-04 02:39:26.0338779",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "Inspect Home navigation element/ancestors to derive a stable selector.",
+      "artifact_path": "tools/allowed_only/recovery/cold_start_authorization_20260904/recipes/eval_nav.py",
+      "artifact_sha256": "ef0ae53c4aea824f96772e409bd5a5042e30ee804ec1e29cb006512e88035d9a",
+      "transformations": [],
+      "comparison": {
+        "archive_path": ".temp_eval_nav.py",
+        "archive_sha256": "ef0ae53c4aea824f96772e409bd5a5042e30ee804ec1e29cb006512e88035d9a",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/onn_session_policy/onn_session_policy/debugger_forward.py",
+            "blob": "c1640182cd411f36dac84be66a41d5b46c652720",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/onn_session_policy/onn_session_policy/debugger_forward.py"
+          },
+          {
+            "path": "x.js",
+            "blob": "b7b94a9c9ef208d5736751cfb4a22bb6a9d8ab8f",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/x.js"
+          }
+        ],
+        "inserted_fragments": [],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    },
+    {
+      "archive_path": ".temp_eval_summary.py",
+      "sha256": "dcb387182cb6dfe9669a1e65c769202dc1ce12cc4969a6dd7cb25d3d09435b2b",
+      "bytes": 1035,
+      "observed_modified": "2026-09-04 02:45:07.6185115",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "Compact tile/readiness/focus summary expression; preserve useful metrics without captured account content.",
+      "artifact_path": "tools/allowed_only/recovery/cold_start_authorization_20260904/recipes/eval_summary.py",
+      "artifact_sha256": "dcb387182cb6dfe9669a1e65c769202dc1ce12cc4969a6dd7cb25d3d09435b2b",
+      "transformations": [],
+      "comparison": {
+        "archive_path": ".temp_eval_summary.py",
+        "archive_sha256": "dcb387182cb6dfe9669a1e65c769202dc1ce12cc4969a6dd7cb25d3d09435b2b",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/onn_session_policy/onn_session_policy/debugger_forward.py",
+            "blob": "c1640182cd411f36dac84be66a41d5b46c652720",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/onn_session_policy/onn_session_policy/debugger_forward.py"
+          },
+          {
+            "path": "x.js",
+            "blob": "b7b94a9c9ef208d5736751cfb4a22bb6a9d8ab8f",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/x.js"
+          }
+        ],
+        "inserted_fragments": [],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    },
+    {
+      "archive_path": ".temp_fix_fixture.py",
+      "sha256": "c3cda489e8d06d3d4ec0b5a784ae9682b7b265a154c27fedb770a700b392b9ec",
+      "bytes": 538,
+      "observed_modified": "2026-09-04 03:03:47.3791167",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "Adjust synthetic test fixture text for exact DOM channel-name matching.",
+      "artifact_path": "tools/allowed_only/recovery/cold_start_authorization_20260904/recipes/fix_fixture.py",
+      "artifact_sha256": "5d2a5bec9651de6f6d56fc5a1a106d134ad8b105b4c6fbef2ef90daa224b9b2c",
+      "transformations": [
+        {
+          "kind": "private_checkout_path",
+          "count": 1,
+          "change": "Absolute deleted checkout root becomes repository-relative dot; original suffix and historical target remain."
+        }
+      ],
+      "comparison": {
+        "archive_path": ".temp_fix_fixture.py",
+        "archive_sha256": "c3cda489e8d06d3d4ec0b5a784ae9682b7b265a154c27fedb770a700b392b9ec",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/tizentube_allowed_only_test.js",
+            "blob": "58d3517a5da655fc0bd32ed78831b861030b12b7",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/tizentube_allowed_only_test.js"
+          }
+        ],
+        "inserted_fragments": [
+          {
+            "fragment_sha256": "0ed70b5ffefbc685a5c47465aa7a8d7692f9c17cc436604c6e7191b947f31a70",
+            "characters": 79,
+            "matches_current": [
+              {
+                "path": "tools/tizentube_allowed_only_test.js",
+                "blob": "58d3517a5da655fc0bd32ed78831b861030b12b7"
+              }
+            ]
+          },
+          {
+            "fragment_sha256": "fe9a3b46d9a63b160117df3a76852ec50c97e28e3d15babc2b24d0dfc1850632",
+            "characters": 77,
+            "matches_current": [
+              {
+                "path": "tools/tizentube_allowed_only_test.js",
+                "blob": "58d3517a5da655fc0bd32ed78831b861030b12b7"
+              }
+            ]
+          }
+        ],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 79,
+            "matches": [
+              {
+                "path": "tools/tizentube_allowed_only_test.js",
+                "blob": "75297d6d2a016b8847bdefaf63fdc9b66c7e5c93",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/tizentube_allowed_only_test.js"
+              }
+            ]
+          },
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 77,
+            "matches": [
+              {
+                "path": "tools/tizentube_allowed_only_test.js",
+                "blob": "75297d6d2a016b8847bdefaf63fdc9b66c7e5c93",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/tizentube_allowed_only_test.js"
+              }
+            ]
+          }
+        ],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    },
+    {
+      "archive_path": ".temp_fresheye_patch1.py",
+      "sha256": "8ce731f66f67f3d052a1524a152fea71e9e64dab23a43df2396a02e4ce4a0bdb",
+      "bytes": 1917,
+      "observed_modified": "2026-09-04 03:02:34.2750409",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "Tighten cold-start tile authorization to exact channel-name lines and adjust tests.",
+      "artifact_path": "tools/allowed_only/recovery/cold_start_authorization_20260904/recipes/fresheye_patch1.py",
+      "artifact_sha256": "c057b30dadfdee37b621c2b3d8bcd80ee6f0bdb9a71151df091e0c716fc4dea0",
+      "transformations": [
+        {
+          "kind": "private_checkout_path",
+          "count": 2,
+          "change": "Absolute deleted checkout root becomes repository-relative dot; original suffix and historical target remain."
+        }
+      ],
+      "comparison": {
+        "archive_path": ".temp_fresheye_patch1.py",
+        "archive_sha256": "8ce731f66f67f3d052a1524a152fea71e9e64dab23a43df2396a02e4ce4a0bdb",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/tizentube_allowed_only_test.js",
+            "blob": "58d3517a5da655fc0bd32ed78831b861030b12b7",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/tizentube_allowed_only_test.js"
+          },
+          {
+            "path": "x.js",
+            "blob": "b7b94a9c9ef208d5736751cfb4a22bb6a9d8ab8f",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/x.js"
+          }
+        ],
+        "inserted_fragments": [
+          {
+            "fragment_sha256": "97a75c6edac3ba3dff7c9f33b8584ba56e3d9b9bb5bdb3032eac44b8b7cabb5a",
+            "characters": 239,
+            "matches_current": [
+              {
+                "path": "x.js",
+                "blob": "b7b94a9c9ef208d5736751cfb4a22bb6a9d8ab8f"
+              }
+            ]
+          },
+          {
+            "fragment_sha256": "18c08ea706fd8fdbfff5dbfc4e6d9d1228ea70b55ba7bfba8f064a58bc1b4fcd",
+            "characters": 89,
+            "matches_current": [
+              {
+                "path": "x.js",
+                "blob": "b7b94a9c9ef208d5736751cfb4a22bb6a9d8ab8f"
+              }
+            ]
+          },
+          {
+            "fragment_sha256": "7f7b33ec9e8865f7960903e8efa66c0db27dc37f6330fb3454b3b82370d9d958",
+            "characters": 143,
+            "matches_current": [
+              {
+                "path": "x.js",
+                "blob": "b7b94a9c9ef208d5736751cfb4a22bb6a9d8ab8f"
+              }
+            ]
+          },
+          {
+            "fragment_sha256": "503d6daac85ee17134cc89230b1980418268baa373211ae9249d4e786a2442d9",
+            "characters": 385,
+            "matches_current": [
+              {
+                "path": "tools/tizentube_allowed_only_test.js",
+                "blob": "58d3517a5da655fc0bd32ed78831b861030b12b7"
+              }
+            ]
+          }
+        ],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 239,
+            "matches": [
+              {
+                "path": "x.js",
+                "blob": "94f21375713bd44d7024c0129c3525cafa1dde39",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/x.js"
+              }
+            ]
+          },
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 89,
+            "matches": [
+              {
+                "path": "x.js",
+                "blob": "94f21375713bd44d7024c0129c3525cafa1dde39",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/x.js"
+              }
+            ]
+          },
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 143,
+            "matches": [
+              {
+                "path": "x.js",
+                "blob": "94f21375713bd44d7024c0129c3525cafa1dde39",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/x.js"
+              }
+            ]
+          },
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 385,
+            "matches": [
+              {
+                "path": "tools/tizentube_allowed_only_test.js",
+                "blob": "75297d6d2a016b8847bdefaf63fdc9b66c7e5c93",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/tizentube_allowed_only_test.js"
+              }
+            ]
+          }
+        ],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    }
+  ]
+}
