@@ -1,0 +1,139 @@
+{
+  "schema": "tizentubecobalt-recovery-provenance/v1",
+  "prepared_utc": "2026-11-29T15:48:40.703139Z",
+  "source_archive": {
+    "name": "TizenTubeCobalt-unpublished-20261129.7z",
+    "sha256": "052c52bd5b90e4de94dfec6801fd64e711154cd2d80ba9cca0b084846f5b2cf7"
+  },
+  "original_authorship": "Unknown for recovered untracked files. Recovery documentation is authored now. Original file modification fields are recorded without converting them into Git author dates.",
+  "historical_anchor": {
+    "after": "28eccd1ca7d500cebb4ce2b1eb08ea17f1c654e9",
+    "before": "2aa979d44889c9abd61673034de91f15d44032cd",
+    "subject": "Deliver exact alarms through trusted receiver",
+    "recorded_commit_time": "2026-09-03T22:02:48Z",
+    "basis": "Recovered method/test effects and embedded pins correspond to this published change; archive modification times are supporting unzoned observations."
+  },
+  "compared_remote_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+  "files": [
+    {
+      "archive_path": ".temp_patch_alarm_receiver.py",
+      "sha256": "e3722b1837f93c99a7e150dc183ffe5c75b087be05d34ca56c8025d4e1565d13",
+      "bytes": 2375,
+      "observed_modified": "2026-09-03 14:02:12.6504704",
+      "original_author": null,
+      "mtime_status": "Archive Modified field has no timezone and is not an original Git author date.",
+      "purpose": "Convert alarm scheduling to a trusted BroadcastReceiver and register it in the manifest.",
+      "artifact_path": "tools/morning_sesame_wake_helper/recovery/trusted_alarm_receiver_20260903/recipes/patch_alarm_receiver.py",
+      "artifact_sha256": "db7c75a5d71ac1a2eb071236a9814a31a4c0c481275b0d9b54114c7f1340ac31",
+      "transformations": [
+        {
+          "kind": "private_checkout_path",
+          "count": 2,
+          "change": "Absolute deleted checkout root becomes repository-relative dot; original suffix and historical target remain."
+        }
+      ],
+      "comparison": {
+        "archive_path": ".temp_patch_alarm_receiver.py",
+        "archive_sha256": "e3722b1837f93c99a7e150dc183ffe5c75b087be05d34ca56c8025d4e1565d13",
+        "current_head": "3f539fb362ef45d650a0908cf47a9b2a13f9574e",
+        "current_complete_file_matches": [],
+        "current_eol_trim_equivalents": [],
+        "current_reference_files": [
+          {
+            "path": "tools/morning_sesame_wake_helper/AndroidManifest.xml",
+            "blob": "3d2586de5599d17881de69cece813cb8e2adcf0b",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/morning_sesame_wake_helper/AndroidManifest.xml"
+          },
+          {
+            "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+            "blob": "32b4af32d2182cf5b0bf93cae0b03b6e9b679b65",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/morning_sesame_wake_helper/WakeAndPlayActivity.java"
+          },
+          {
+            "path": "tools/onn_key_guard/src/dev/yossi/onnkeyguard/MorningPlaybackReceiver.java",
+            "blob": "9828fbfb6bcf995d1bce759808a33bbd5a51fd00",
+            "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/3f539fb362ef45d650a0908cf47a9b2a13f9574e/tools/onn_key_guard/src/dev/yossi/onnkeyguard/MorningPlaybackReceiver.java"
+          }
+        ],
+        "inserted_fragments": [
+          {
+            "fragment_sha256": "753677a3d0e27873a1d2a01353ec22e329d595389a4bf1337865c718f498b03c",
+            "characters": 49,
+            "matches_current": [
+              {
+                "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+                "blob": "32b4af32d2182cf5b0bf93cae0b03b6e9b679b65"
+              }
+            ]
+          },
+          {
+            "fragment_sha256": "1358af3c2004d65cbb3ee6b9b783f364df93732349fd972c486af92fdef7cfa6",
+            "characters": 326,
+            "matches_current": []
+          },
+          {
+            "fragment_sha256": "cb6662ef3ec1f86c35b8932bc512925c6bb86e35d08ae229a44a248571b860b8",
+            "characters": 267,
+            "matches_current": [
+              {
+                "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+                "blob": "32b4af32d2182cf5b0bf93cae0b03b6e9b679b65"
+              }
+            ]
+          },
+          {
+            "fragment_sha256": "2871fb48d4831c5168d80d4dc97e8c9e89194e1906d81a5738b442b793b6faba",
+            "characters": 193,
+            "matches_current": []
+          }
+        ],
+        "interpretation": "Preserve the recovered historical recipe/method. Exact replacement-fragment matches show published implementation overlap; unmatched fragments may represent intermediate attempts or later code evolution and are retained rather than applied to current production source.",
+        "historical_publication_proof": [
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 267,
+            "matches": [
+              {
+                "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+                "blob": "d3005ca9a9cc653c00ded913880b1da10801ad4f",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/morning_sesame_wake_helper/WakeAndPlayActivity.java"
+              }
+            ]
+          },
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 49,
+            "matches": [
+              {
+                "path": "tools/morning_sesame_wake_helper/WakeAndPlayActivity.java",
+                "blob": "d3005ca9a9cc653c00ded913880b1da10801ad4f",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/morning_sesame_wake_helper/WakeAndPlayActivity.java"
+              },
+              {
+                "path": "tools/onn_key_guard/src/dev/yossi/onnkeyguard/MorningPlaybackReceiver.java",
+                "blob": "92f8ecda09dc10944a8633740392b777c07fb566",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/onn_key_guard/src/dev/yossi/onnkeyguard/MorningPlaybackReceiver.java"
+              }
+            ]
+          },
+          {
+            "kind": "exact_inserted_fragment_in_archived_base",
+            "characters": 193,
+            "matches": [
+              {
+                "path": "tools/morning_sesame_wake_helper/AndroidManifest.xml",
+                "blob": "69d9195d40a60e810ca8628cafbc302d4da57e56",
+                "ref": "bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5",
+                "url": "https://github.com/YossiMH/TizenTubeCobalt/blob/bcae4362b470f5dfac3fec9a1a2a8cf42f411fa5/tools/morning_sesame_wake_helper/AndroidManifest.xml"
+              }
+            ]
+          }
+        ],
+        "coverage": "Whole-file blob comparison against complete relevant component subtree listings plus fetched product source/test files; static replacement-fragment comparison against35 current source/doc files. No archived code executed."
+      }
+    }
+  ]
+}
