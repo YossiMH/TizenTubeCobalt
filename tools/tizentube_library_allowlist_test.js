@@ -13,7 +13,8 @@ function reset() {
   mod.state.booting = false;
   for (const stateName of [
     'playlist', 'savedPlaylists', 'savedPlaylistContinuations',
-    'savedLibraryContinuations', 'music', 'purchased', 'accountVideos',
+    'savedLibraryContinuations', 'likedContinuations', 'pendingSavedPlaylists',
+    'music', 'purchased', 'accountVideos',
   ]) {
     const memberships = mod.state[stateName];
     if (memberships && typeof memberships.clear === 'function') memberships.clear();
@@ -295,6 +296,97 @@ const tests = {
     } finally {
       globalThis.fetch = originalFetch;
       server.close();
+    }
+  },
+  'live-liked-page-and-continuation': () => {
+    reset();
+    const url = new URL('https://www.youtube.com/youtubei/v1/browse');
+    const page = (id, token) => ({
+      contents: { playlistVideoListRenderer: {
+        contents: [{ tileRenderer: {
+          contentType: 'TILE_CONTENT_TYPE_VIDEO',
+          contentId: id,
+          onSelectCommand: { watchEndpoint: { videoId: id } },
+        } }],
+        continuations: token ? [{ nextContinuationData: { continuation: token } }] : [],
+      } },
+    });
+    const filtered = mod.processApiPayload(url, page('new-phone-like', 'liked-page-2'), { browseId: 'VLLL' });
+    assert.strictEqual(mod.allowed('new-phone-like'), true);
+    assert.ok(JSON.stringify(filtered).includes('new-phone-like'));
+    mod.processApiPayload(url, page('older-phone-like'), { continuation: 'liked-page-2' });
+    assert.strictEqual(mod.allowed('older-phone-like'), true);
+    mod.processApiPayload(url, page('unproven-like'), { continuation: 'unknown-token' });
+    assert.strictEqual(mod.allowed('unproven-like'), false);
+    mod.state.loggedIn = false;
+    mod.processApiPayload(url, page('signed-out-like'), { browseId: 'VLLL' });
+    assert.strictEqual(mod.state.liked.has('signed-out-like'), false);
+  },
+  'recent-account-library-refresh': async () => {
+    reset();
+    const state = mod.state;
+    const previous = { fetch0: state.fetch0, ctx: state.ctx, librarySync: state.librarySync,
+      librarySyncAfter: state.librarySyncAfter };
+    state.ctx = {};
+    state.librarySync = null;
+    const requests = [];
+    const responses = {
+      VLLL: { contents: [{ playlistVideoRenderer: { videoId: 'fresh-phone-like' } }] },
+      FElibrary: { contents: [{ tileRenderer: {
+        contentType: 'TILE_CONTENT_TYPE_PLAYLIST', contentId: 'PLphone-saved',
+      } }] },
+      'VLPLphone-saved': { contents: [{ playlistVideoRenderer: { videoId: 'fresh-saved-only' } }] },
+    };
+    state.fetch0 = async (url, init) => {
+      const id = JSON.parse(init.body).browseId;
+      requests.push(id);
+      assert.ok(responses[id], 'only the known library sources may be fetched');
+      return { ok: true, json: async () => responses[id] };
+    };
+    try {
+      const refresh = mod.refreshRecentAccountLibrary({});
+      assert.strictEqual(mod.refreshRecentAccountLibrary({}), refresh, 'concurrent refresh calls must share one job');
+      await refresh;
+      assert.strictEqual(mod.allowed('fresh-phone-like'), true);
+      assert.strictEqual(mod.allowed('fresh-saved-only'), true);
+      assert.strictEqual(mod.allowed('unrelated-video'), false);
+      assert.deepStrictEqual(requests.sort(), ['FElibrary', 'VLLL', 'VLPLphone-saved']);
+      requests.length = 0;
+      await mod.refreshRecentAccountLibrary({});
+      assert.deepStrictEqual(requests.sort(), ['FElibrary', 'VLLL'],
+        'a successfully loaded saved playlist must not be traversed on every refresh');
+    } finally {
+      Object.assign(state, previous);
+    }
+  },
+  'account-refresh-discards-late-results': async () => {
+    reset();
+    const state = mod.state;
+    const previous = { fetch0: state.fetch0, ctx: state.ctx, librarySync: state.librarySync,
+      librarySyncAfter: state.librarySyncAfter, loggedIn: state.loggedIn };
+    state.ctx = {};
+    state.librarySync = null;
+    let release;
+    const delayed = new Promise(resolve => { release = resolve; });
+    state.fetch0 = async (url, init) => {
+      await delayed;
+      const id = JSON.parse(init.body).browseId;
+      const response = id === 'VLLL'
+        ? { contents: [{ playlistVideoRenderer: { videoId: 'old-account-like' } }] }
+        : { contents: [{ tileRenderer: { contentType: 'TILE_CONTENT_TYPE_PLAYLIST',
+          contentId: 'PLold-account' } }] };
+      return { ok: true, json: async () => response };
+    };
+    try {
+      const refresh = mod.refreshRecentAccountLibrary({});
+      state.ctx = {};
+      state.loggedIn = false;
+      release();
+      await refresh;
+      assert.strictEqual(state.liked.has('old-account-like'), false);
+      assert.strictEqual(state.savedPlaylists.has('VLPLold-account'), false);
+    } finally {
+      Object.assign(state, previous);
     }
   },
   'playlist-membership': () => {
