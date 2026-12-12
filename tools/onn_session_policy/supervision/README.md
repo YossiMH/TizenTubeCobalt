@@ -185,3 +185,29 @@ every direct-TV remote path. Unattributed direct-TV/voice/CEC power events remai
 unknown and do not gain the phone exemption. No physical-impossibility exception
 is asserted.
 
+
+## Android idle operation on the enrolled Onn
+
+The controller and its local ADB server must retain loopback network access
+while the display sleeps. A Termux wake lock alone does not establish that
+access. On December 11, 2026 the Onn was in deep IDLE and Android's
+`dumpsys netpolicy` reported Termux's UID effectively blocked by DOZE;
+the local ADB server was listening but timed out, and Guard declined the
+ordinary 07:00 startup because input observation was stale.
+
+On an owner-authorized maintenance connection to the exact enrolled device,
+inspect `cmd deviceidle get deep`, the Termux battery-optimization allowlist
+entry, and its effective UID network policy. If Doze blocks Termux, exempt
+only that app with the normal Android battery-optimization setting (the
+equivalent authorized ADB command is `cmd deviceidle whitelist +com.termux`).
+Do not disable global idle mode. Verify that the effective block is NONE
+while the display remains asleep, then verify the existing local ADB
+transport, current Guard observer sample, and ordinary next wake alarm.
+
+An already-enrolled sole transport may still require a targeted reconnect
+after an extended network interruption. Do not approve a new key or change
+ADB authorization; unexpected, unauthorized, or ambiguous transports require
+inspection. The keeper intentionally repairs only a sole explicitly offline
+enrolled transport. A healthy process or listening port is not evidence of
+a current observer sample. Preserve the operator stop marker and all normal
+session admission and parent cancellation rules.
