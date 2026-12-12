@@ -100,14 +100,14 @@ void (async () => {
       adSlots: [],
       contents: [
         { richItemRenderer: { content: { videoRenderer: { videoId: 'liked2' } } } },
-        { richItemRenderer: { content: { adSlotRenderer: {} } } },
+        { richItemRenderer: { content: { adSlotRenderer: {} }, trackingParams: 'ad' } },
       ],
     };
     const cleaned = mod.sanitizeAdPayload(JSON.parse(JSON.stringify(feed)));
     assert.ok(cleaned.videoDetails && cleaned.streamingData, 'sanitization must keep real video data');
-    assert.strictEqual(cleaned.adPlacements, undefined, 'top-level ad placements must be removed');
-    assert.strictEqual(cleaned.playerAds, undefined, 'player ads must be removed');
-    assert.strictEqual(cleaned.adSlots, undefined, 'ad slots must be removed');
+    assert.deepStrictEqual(cleaned.adPlacements, [], 'player response must contain an empty placement list');
+    assert.strictEqual(cleaned.playerAds, false, 'player ads must be disabled');
+    assert.deepStrictEqual(cleaned.adSlots, [], 'player response must contain an empty slot list');
     assert.strictEqual(cleaned.contents.length, 1, 'nested ad-only renderers must be dropped');
     assert.deepStrictEqual(
       cleaned.contents[0].richItemRenderer.content.videoRenderer.videoId, 'liked2');
@@ -130,6 +130,36 @@ void (async () => {
     assert.deepStrictEqual(filtered.contents.map(x => x.videoRenderer.videoId), ['liked1'],
       'allow-list filtering must keep working alongside ad sanitization');
   });
+
+  {
+    resetFeatureState();
+    const pageJson = { parse: JSON.parse, stringify: JSON.stringify };
+    mod.installAdJsonHooks(pageJson);
+    const parse = pageJson.parse;
+    mod.installAdJsonHooks(pageJson);
+    assert.strictEqual(pageJson.parse, parse, 'installing the ad parser twice must not wrap it twice');
+    const embedded = pageJson.parse('{"videoDetails":{"videoId":"liked1"},"streamingData":{"formats":[1]},"adPlacements":[{}],"adSlots":[{}],"playerAds":[{}]}');
+    assert.deepStrictEqual(embedded.adPlacements, []);
+    assert.deepStrictEqual(embedded.adSlots, []);
+    assert.strictEqual(embedded.playerAds, false);
+    assert.deepStrictEqual(embedded.streamingData.formats, [1]);
+    const request = { videoId: 'liked1', playbackContext: { contentPlaybackContext: { signatureTimestamp: 12 } } };
+    const outgoing = JSON.parse(pageJson.stringify(request));
+    assert.strictEqual(outgoing.playbackContext.contentPlaybackContext.isInlinePlaybackNoAd, true);
+    assert.strictEqual(request.playbackContext.contentPlaybackContext.isInlinePlaybackNoAd, undefined);
+    assert.strictEqual(outgoing.videoId, request.videoId);
+    assert.strictEqual(outgoing.playbackContext.contentPlaybackContext.signatureTimestamp, 12);
+    const reel = mod.sanitizeAdPayload({ entries: [
+      { command: { reelWatchEndpoint: { videoId: 'content', adClientParams: { isAd: false } } } },
+      { command: { reelWatchEndpoint: { videoId: 'ad', adClientParams: { isAd: true } } } },
+    ] });
+    assert.strictEqual(reel.entries.length, 1);
+    assert.strictEqual(reel.entries[0].command.reelWatchEndpoint.videoId, 'content');
+    mod.setFeature('adblock', 'off');
+    assert.strictEqual(pageJson.stringify(request), JSON.stringify(request));
+    assert.deepStrictEqual(pageJson.parse('{"videoDetails":{},"adSlots":[1]}').adSlots, [1]);
+    mod.setFeature('adblock', 'on');
+  }
 
   await withEnvironment((root) => {
     resetFeatureState();

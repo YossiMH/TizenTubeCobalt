@@ -152,6 +152,34 @@ void (async () => {
   assert.deepStrictEqual(filtered.contents.map(x => x.videoRenderer.videoId), ['allowed1'],
     'DeArrow support must not weaken allow-only filtering');
 
+  {
+    const previousFetch = S.fetch0;
+    S.dearrowCache.clear();
+    let requests = 0;
+    let release;
+    const response = new Promise(resolve => { release = resolve; });
+    S.fetch0 = async () => {
+      requests++;
+      await response;
+      return { ok: true, json: async () => ({ titles: [{ title: 'Shared', votes: 1 }] }) };
+    };
+    try {
+      const first = mod.fetchBranding('same-video');
+      const second = mod.fetchBranding('same-video');
+      assert.strictEqual(first, second);
+      await Promise.resolve();
+      assert.strictEqual(requests, 1, 'overlapping video entries must share one branding lookup');
+      release();
+      const branding = await first;
+      assert.deepStrictEqual(await second, branding);
+      assert.deepStrictEqual(await mod.fetchBranding('same-video'), branding);
+      assert.strictEqual(requests, 1);
+    } finally {
+      S.fetch0 = previousFetch;
+      S.dearrowCache.clear();
+    }
+  }
+
   console.log('All TizenTube DeArrow tests passed.');
 })().catch(error => {
   console.error(error);

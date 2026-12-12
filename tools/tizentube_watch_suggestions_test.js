@@ -263,6 +263,23 @@ void (async () => {
       'liked automatic-next cards remain available');
   });
 
+  await withEnvironment(createHistory('https://www.youtube.com/'), async ({ root }) => {
+    resetFilterState();
+    S.liked.clear();
+    S.subs.clear();
+    S.v2c.clear();
+    const shuffle = new TestNode('ytlr-tile-renderer', 'Shuffle');
+    shuffle.querySelector = selector => selector.includes('aria-label="Shuffle"') ? {} : null;
+    shuffle.attach(root);
+    const blocked = new TestNode('ytlr-tile-renderer', 'Shuffle');
+    blocked.setAttribute('href', '/watch?v=blockedShuffle');
+    blocked.querySelector = shuffle.querySelector;
+    blocked.attach(root);
+    assert.strictEqual(mod.sweepDom(), 1);
+    assert.strictEqual(shuffle.parentNode, root, 'a non-video shuffle action must remain');
+    assert.strictEqual(blocked.parentNode, null, 'a blocked video cannot pass merely by having a shuffle action');
+  });
+
   console.log('All TizenTube watch suggestion tests passed.');
 })().catch(error => {
   console.error(error);

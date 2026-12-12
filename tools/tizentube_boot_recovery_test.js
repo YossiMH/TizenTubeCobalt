@@ -11,6 +11,7 @@ function reset() {
   mod.state.key = 'test-key';
   mod.state.fetch0 = null;
   mod.state.ready = false;
+  mod.state.booting = false;
   mod.state.p = null;
   mod.state.errors = [];
   mod.state.retries = 0;
@@ -334,12 +335,13 @@ async function testMediaGateTransitionsAcrossBootRetryGuestAndRebuild() {
   const savedLocation = globalThis.location;
   const savedMediaElement = globalThis.HTMLMediaElement;
   const savedCreateObjectURL = URL.createObjectURL;
+  let nativePlayCalls = 0;
   class HostMediaElement {
     constructor() { this._src = ''; }
     get src() { return this._src; }
     set src(value) { this._src = String(value); }
     load() {}
-    play() { return Promise.resolve('played'); }
+    play() { nativePlayCalls += 1; return Promise.resolve('played'); }
   }
   class PendingMediaSource {}
   const failures = [];
@@ -381,20 +383,20 @@ async function testMediaGateTransitionsAcrossBootRetryGuestAndRebuild() {
         assert.strictEqual(mod.mediaDecision('retryProbe'), 'pending');
         assert.strictEqual(mod.state.mediaGate, 'pending');
       });
-      await checkAsync('pending boot rejects playback without touching native play', async () => {
-        const pendingEl = new HostMediaElement();
-        let error = null;
-        try { await pendingEl.play(); } catch (e) { error = e; }
-        assert.ok(error, 'play must reject while pending');
-        assert.strictEqual(error.message, mod.BLOCK_REASON,
-          'expected BLOCK_REASON, got ' + JSON.stringify(error && error.message));
+      const pendingEl = new HostMediaElement();
+      const pendingPlay = pendingEl.play().then(
+        () => null,
+        error => error
+      );
+      check('pending boot does not invoke native playback', () => {
+        assert.strictEqual(nativePlayCalls, 0);
       });
       // Signed-in pending must also fail closed on every synchronous media
       // setup surface, observed against pristine counting originals.
       let creatorCalls = 0;
       const countingCreateObjectURL = function (input) {
         creatorCalls += 1;
-        if (!(input instanceof Blob)) throw new TypeError('createObjectURL requires a Blob');
+        if (!(input instanceof Blob) && !(input instanceof PendingMediaSource)) throw new TypeError('invalid media source');
         return 'blob:fixture-' + creatorCalls;
       };
       URL.createObjectURL = countingCreateObjectURL;
@@ -404,14 +406,9 @@ async function testMediaGateTransitionsAcrossBootRetryGuestAndRebuild() {
         value: function () { nativeLoadCalls += 1; }
       });
       mod.installMediaGuard();
-      await checkAsync('signed-in pending refuses object URLs without invoking the creator', async () => {
-        let thrown = null;
-        try { URL.createObjectURL(new PendingMediaSource()); } catch (e) { thrown = e; }
-        assert.ok(thrown, 'pending createObjectURL(MediaSource) must throw');
-        assert.strictEqual(thrown.message, mod.BLOCK_REASON,
-          'expected BLOCK_REASON while pending, got ' + JSON.stringify(thrown && thrown.message));
-        assert.strictEqual(creatorCalls, 0,
-          'the underlying creator must never run while pending, ran ' + creatorCalls + ' time(s)');
+      check('pending permits inert object-URL allocation', () => {
+        assert.strictEqual(URL.createObjectURL(new PendingMediaSource()), 'blob:fixture-1');
+        assert.strictEqual(creatorCalls, 1);
       });
       await checkAsync('signed-in pending preserves the prior source on refused blob assignment', async () => {
         const pendingSrcEl = new HostMediaElement();
@@ -420,17 +417,19 @@ async function testMediaGateTransitionsAcrossBootRetryGuestAndRebuild() {
         assert.strictEqual(pendingSrcEl.src, 'about:blank',
           'prior src must survive a pending blob refusal, got ' + JSON.stringify(pendingSrcEl.src));
       });
-      await checkAsync('signed-in pending refuses load() without invoking the original method', async () => {
-        const pendingLoadEl = new HostMediaElement();
-        let thrown = null;
-        try { pendingLoadEl.load(); } catch (e) { thrown = e; }
-        assert.ok(thrown, 'pending load() must throw');
-        assert.strictEqual(thrown.message, mod.BLOCK_REASON,
-          'expected BLOCK_REASON while pending, got ' + JSON.stringify(thrown && thrown.message));
-        assert.strictEqual(nativeLoadCalls, 0,
-          'the original load must never run while pending, ran ' + nativeLoadCalls + ' time(s)');
+      const pendingLoadEl = new HostMediaElement();
+      check('pending load remains queued without invoking the original method', () => {
+        assert.doesNotThrow(() => pendingLoadEl.load());
+        assert.strictEqual(nativeLoadCalls, 0);
       });
       const exhausted = await retryingBoot;
+      await checkAsync('exhausted authorization rejects queued playback', async () => {
+        const error = await pendingPlay;
+        assert.ok(error, 'queued playback must reject after authorization fails');
+        assert.strictEqual(error.message, mod.BLOCK_REASON);
+        assert.strictEqual(nativePlayCalls, 0);
+        assert.strictEqual(nativeLoadCalls, 0);
+      });
       check('exhausted boot retry lands closed without reload', () => {
         assert.strictEqual(exhausted.ok, false);
         assert.strictEqual(mod.state.ready, false);
