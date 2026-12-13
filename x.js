@@ -115,6 +115,34 @@ function learnSavedPlaylistIds(x){
   });
   rememberContinuations(x,S.savedLibraryContinuations);
 }
+// Scope foreground pages to the account and list revision at dispatch.
+// A response arriving after an authoritative refresh may still be filtered,
+// but it may not restore old permissions (even if a token string is reused).
+var pageTickets=new WeakMap,revisionByList=new Map;
+function pageScope(b){
+  if(!b)return null;
+  if(b.browseId==='FElibrary'||S.savedLibraryContinuations.has(b.continuation))return 'FElibrary';
+  return normalizePlaylistBrowseId(b.browseId)||S.playlistTokenOwners.get(b.continuation)||null;
+}
+function ticketPage(b){
+  if(!obj(b))return;
+  var id=pageScope(b);
+  pageTickets.set(b,{context:S.ctx,id:id,revision:revisionByList.get(id)});
+}
+function currentPage(b){
+  var ticket=pageTickets.get(b);
+  if(!ticket)return true;
+  return ticket.context===S.ctx&&ticket.id===pageScope(b)&&ticket.revision===revisionByList.get(ticket.id);
+}
+function retirePages(id){
+  revisionByList.set(id,(revisionByList.get(id)||0)+1);
+  if(id==='FElibrary'){S.savedLibraryContinuations.clear();return}
+  S.playlistTokenOwners.forEach(function(owner,token){
+    if(owner!==id)return;
+    S.playlistTokenOwners.delete(token);
+    S.savedPlaylistContinuations.delete(token);S.likedContinuations.delete(token);
+  });
+}
 // Learn from the signed-in library before its first visible filtering pass.
 function learnAccountPlaylistResponse(x,b){
   if(S.loggedIn!==true||!obj(b)||!trusted(x))return false;
@@ -142,12 +170,66 @@ function sweepDom(){if(!S.allowedNames.size&&(!S.ready||S.subs.size>0))return 0;
 function cont(x){var a=[];function add(c){if(typeof c=='string'&&c&&a.indexOf(c)<0)a.push(c)}walk(x,function(o,p){var k=p.length?String(p[p.length-1]):'';if(k=='continuationItemRenderer'){add(o.continuationEndpoint&&o.continuationEndpoint.continuationCommand&&o.continuationEndpoint.continuationCommand.token);add(o.continuationEndpoint&&o.continuationEndpoint.nextContinuationData&&o.continuationEndpoint.nextContinuationData.continuation)}if(o.nextContinuationData)add(o.nextContinuationData.continuation)});return a}
 function json(s){try{return typeof s=='string'&&s?JSON.parse(s):null}catch(e){return null}}
 function authed(){try{return Object.keys(S.hdr).some(function(k){return k.toLowerCase()=='authorization'&&!!S.hdr[k]})||(S.ctx&&S.ctx.user&&(S.ctx.user.onBehalfOfUser||S.ctx.user.delegatedThirdPartyIdentity||S.ctx.user.authenticatedUser))}catch(e){return false}}
-function cfg(){try{var y=w.ytcfg;if(!y)return;var get=typeof y.get=='function'?function(k){return y.get(k)}:function(k){return y.data_&&y.data_[k]};S.ctx=S.ctx||get('INNERTUBE_CONTEXT');S.key=S.key||get('INNERTUBE_API_KEY');var li=get('LOGGED_IN'),signed=authed();if(signed)S.loggedIn=true;else if(li===true)S.loggedIn=true;else if(li===false)S.loggedIn=false;if(S.loggedIn!==null&&S.loggedIn!==S.lastLoggedIn){S.lastLoggedIn=S.loggedIn;S.ready=false;S.p=null;S.liked.clear();S.subs.clear();S.playlist.clear();S.savedPlaylists.clear();S.savedPlaylistContinuations.clear();S.savedLibraryContinuations.clear();S.likedContinuations.clear();S.pendingSavedPlaylists.clear();S.playlistMembers.clear();S.playlistTokenOwners.clear();S.completePlaylists.clear();S.playlistFingerprints.clear();S.playlistChecked.clear();S.likesJob=null;S.likesPollAt=0;S.likesChecked=0;S.shuffleControls.clear();S.shuffleQueue=null;S.shuffleLoading=null;S.likedHead=null;S.likedComplete=false;S.librarySync=null;S.librarySyncAfter=0;S.music.clear();S.purchased.clear();S.accountVideos.clear();S.v2c.clear();S.allowedNames.clear();S.morningProgress=null;S.morningProgressAt=0;S.morningHistoryStatus=null;S.morningHistoryAccountIdentity=null;S.morningStatusUntilElapsed=0;S.errors=[];S.retries=0;S.stripped=0;S.booting=false;S.mediaGate='pending';S.ctx=null;S.key=null;renderStatus()}}catch(e){}}
+function resetAccountLists(){
+  S.ready=false;
+  S.p=null;
+  S.liked.clear();
+  S.subs.clear();
+  S.playlist.clear();
+  S.savedPlaylists.clear();
+  S.savedPlaylistContinuations.clear();
+  S.savedLibraryContinuations.clear();
+  S.likedContinuations.clear();
+  S.pendingSavedPlaylists.clear();
+  S.playlistMembers.clear();
+  S.playlistTokenOwners.clear();
+  S.completePlaylists.clear();
+  S.playlistFingerprints.clear();
+  S.playlistChecked.clear();revisionByList.clear();
+  S.likesJob=null;
+  S.likesPollAt=0;
+  S.likesChecked=0;
+  S.shuffleControls.clear();
+  S.shuffleQueue=null;
+  S.shuffleLoading=null;
+  S.likedHead=null;
+  S.likedComplete=false;
+  S.librarySync=null;
+  S.librarySyncAfter=0;
+  S.music.clear();
+  S.purchased.clear();
+  S.accountVideos.clear();
+  S.v2c.clear();
+  S.allowedNames.clear();
+  S.morningProgress=null;
+  S.morningProgressAt=0;
+  S.morningHistoryStatus=null;
+  S.morningHistoryAccountIdentity=null;
+  S.morningStatusUntilElapsed=0;
+  S.errors=[];
+  S.retries=0;
+  S.stripped=0;
+  S.booting=false;
+  S.mediaGate='pending';
+}
+// Context objects can be rebuilt on every request. Compare explicit account
+// selectors, not object reference or bearer-token text, for profile changes.
+function observeRequestContext(next){
+  if(!next)return;
+  var a=S.ctx&&S.ctx.user,b=next.user;
+  if(a&&b&&['onBehalfOfUser','delegatedThirdPartyIdentity','authenticatedUser'].some(function(k){
+    return typeof a[k]==='string'&&a[k]&&typeof b[k]==='string'&&b[k]&&a[k]!==b[k];
+  })){
+    resetAccountLists();S.ctx=next;renderStatus();
+  }else if(!S.ctx)S.ctx=next;
+}
+function cfg(){try{var y=w.ytcfg;if(!y)return;var get=typeof y.get=='function'?function(k){return y.get(k)}:function(k){return y.data_&&y.data_[k]};S.ctx=S.ctx||get('INNERTUBE_CONTEXT');S.key=S.key||get('INNERTUBE_API_KEY');var li=get('LOGGED_IN'),signed=authed();if(signed)S.loggedIn=true;else if(li===true)S.loggedIn=true;else if(li===false)S.loggedIn=false;if(S.loggedIn!==null&&S.loggedIn!==S.lastLoggedIn){S.lastLoggedIn=S.loggedIn;resetAccountLists();S.ctx=null;S.key=null;renderStatus()}}catch(e){}}
 function url(x){try{return new URL(typeof x=='string'?x:x&&x.url||'',w.location&&w.location.href||'https://www.youtube.com/')}catch(e){return null}}
 function isapi(u){return u&&u.pathname.indexOf('/youtubei/v1/')>=0}
 function filtapi(u){return isapi(u)&&/(browse|search|next|player|reel|queue|get_mobile_playback|notification)/.test(u.pathname)}
 function payload(u,x,b){
   var browsing=u&&/\/browse$/.test(u.pathname);
+  if(browsing&&!currentPage(b))return {};
   if(browsing){rememberChannelPageVideos(x);learnAccountPlaylistResponse(x,b)}
   var y=/\/player$/.test(u.pathname)?player(x):filter(x);
   if(browsing)addPlaylistShuffleControl(y,b);
@@ -269,9 +351,9 @@ function installShuffleControls(){
   d.addEventListener('visibilitychange',function(){if(d.hidden){S.shuffleQueue=null;S.shuffleLoading=null}});
 }
 function headers(h){var o={};try{var H=new w.Headers(h);H.forEach(function(v,k){o[k]=v});return o}catch(e){}if(obj(h))Object.keys(h).forEach(function(k){o[k]=h[k]});return o}
-async function capture(input,init){var u=url(input);if(!isapi(u))return null;cfg();S.key=S.key||u.searchParams.get('key');var h=headers(init&&init.headers||input&&input.headers);if(Object.keys(h).length)S.hdr=h;var t='';if(init&&typeof init.body=='string')t=init.body;else try{if(input&&input.clone)t=await input.clone().text()}catch(e){}var b=json(t);if(b&&b.context)S.ctx=S.ctx||b.context;return{u:u,b:b}}
+async function capture(input,init){var u=url(input);if(!isapi(u))return null;cfg();S.key=S.key||u.searchParams.get('key');var h=headers(init&&init.headers||input&&input.headers);if(Object.keys(h).length)S.hdr=h;var t='';if(init&&typeof init.body=='string')t=init.body;else try{if(input&&input.clone)t=await input.clone().text()}catch(e){}var b=json(t);if(b&&b.context)observeRequestContext(b.context);ticketPage(b);return{u:u,b:b}}
 function apiurl(ep,base){var u=new URL('/youtubei/v1/'+ep,base||(w.location&&w.location.origin)||'https://www.youtube.com/');if(S.key)u.searchParams.set('key',S.key);return u.toString()}
-async function post(ep,b,base){var h=Object.assign({},S.hdr);h['content-type']='application/json';delete h['content-length'];var f=S.fetch0||(typeof w.fetch=='function'?w.fetch.bind(w):null);var r=await f(apiurl(ep,base),{method:'POST',credentials:'include',headers:h,body:JSON.stringify(Object.assign({context:S.ctx},b||{}))});if(!r.ok)throw Error(ep+' '+r.status);return r.json()}
+async function post(ep,b,base){var account=S.ctx,h=Object.assign({},S.hdr);h['content-type']='application/json';delete h['content-length'];var f=S.fetch0||(typeof w.fetch=='function'?w.fetch.bind(w):null);var r=await f(apiurl(ep,base),{method:'POST',credentials:'include',headers:h,body:JSON.stringify(Object.assign({context:S.ctx},b||{}))});if(!r.ok)throw Error(ep+' '+r.status);var body=await r.json();if(S.ctx!==account)throw Error('stale account response');return body}
 async function pages(ep,b,collect,max,base){var q=[b],seen=new Set,n=0;while(q.length&&n<(max||120)){var x=await post(ep,q.shift(),base);collect(x);n++;cont(x).forEach(function(c){if(!seen.has(c)){seen.add(c);q.push({continuation:c})}})}return n}
 async function optionalPages(ep,b,collect,max,base){try{return await pages(ep,b,collect,max,base)}catch(e){return 0}}
 // Morning eligibility comes only from a fresh, authenticated, complete playlist response.
@@ -948,17 +1030,13 @@ async function refreshSavedPlaylistIndex(env,context){
   },8,env.apiBase);
   // Only a completed account index may revoke a saved-list permission.
   if(indexPages>0&&indexPages<8&&libraryAccountCurrent(context)){
+    retirePages('FElibrary');
     var removed=false;
     S.savedPlaylists.forEach(function(id){
       if(present.has(id))return;
       S.savedPlaylists.delete(id);S.pendingSavedPlaylists.delete(id);
-      S.playlistFingerprints.delete(id);S.playlistChecked.delete(id);S.completePlaylists.delete(id);removed=true;
+      S.playlistFingerprints.delete(id);S.playlistChecked.delete(id);S.completePlaylists.delete(id);retirePages(id);removed=true;
       if(id!=='VLLL')S.playlistMembers.delete(id);
-    });
-    S.playlistTokenOwners.forEach(function(id,token){
-      if(id!=='VLLL'&&!S.savedPlaylists.has(id)){
-        S.playlistTokenOwners.delete(token);S.savedPlaylistContinuations.delete(token);
-      }
     });
     if(removed)rebuildSavedMembership();
     // Exchanging one video for another can leave the card unchanged. Refresh
@@ -979,14 +1057,14 @@ async function refreshSavedPlaylistIndex(env,context){
         if(!libraryAccountCurrent(context)||!S.savedPlaylists.has(id)||!trusted(x))throw Error('saved playlist unavailable');
         var members=playlistItems(x);
         members.forEach(function(v){currentMembers.add(v)});
-        rememberPlaylistPage(x,id,members);
+        rememberPlaylistPage(x,id,members,[]);
       },SAVED_PLAYLIST_PAGE_LIMIT,env.apiBase);
       // Keep failed or capped traversals pending for the next library refresh.
       if(n>0&&n<SAVED_PLAYLIST_PAGE_LIMIT&&libraryAccountCurrent(context)&&S.savedPlaylists.has(id)){
         if(stamp!==S.playlistFingerprints.get(id))return;
         var old=S.playlistMembers.get(id);
         if(old&&old.size!==currentMembers.size)changed=true;
-        S.playlistMembers.set(id,currentMembers);S.playlistChecked.set(id,Date.now());
+        retirePages(id);S.playlistMembers.set(id,currentMembers);S.playlistChecked.set(id,Date.now());
         S.pendingSavedPlaylists.delete(id);S.completePlaylists.add(id);
       }
     }));
@@ -1010,7 +1088,7 @@ async function refreshLikes(env,context,full){
   if(!libraryAccountCurrent(context)||!trusted(first))throw Error('liked videos unavailable');
   var collected=playlistItems(first),head=Array.from(collected).join(',');
   var q=cont(first),seen=new Set(q),n=1;
-  rememberPlaylistPage(first,'VLLL',collected,q);
+  rememberPlaylistPage(first,'VLLL',collected,[]);
   if(!full&&S.likedComplete&&S.likedHead===head&&Date.now()-S.likesChecked<LIBRARY_RECHECK_MS)return;
   S.likedComplete=false;S.completePlaylists.delete('VLLL');
   while(q.length&&n<SAVED_PLAYLIST_PAGE_LIMIT){
@@ -1018,11 +1096,11 @@ async function refreshLikes(env,context,full){
     if(!libraryAccountCurrent(context)||!trusted(x))throw Error('liked continuation unavailable');
     var members=playlistItems(x),tokens=cont(x);
     members.forEach(function(v){collected.add(v)});
-    rememberPlaylistPage(x,'VLLL',members,tokens);n++;
+    rememberPlaylistPage(x,'VLLL',members,[]);n++;
     tokens.forEach(function(c){if(!seen.has(c)){seen.add(c);q.push(c)}});
   }
   if(!q.length&&libraryAccountCurrent(context)){
-    S.liked.clear();collected.forEach(function(v){S.liked.add(v)});
+    retirePages('VLLL');S.liked.clear();collected.forEach(function(v){S.liked.add(v)});
     S.playlistMembers.set('VLLL',collected);
     S.likedHead=head;S.likedComplete=true;S.likesChecked=Date.now();S.completePlaylists.add('VLLL');
   }
@@ -1085,7 +1163,7 @@ function installRouteGate(){if(R.installed)return;R.installed=true;if(w.addEvent
 
 async function response(r,u,b){try{var x=json(await r.clone().text());if(!x)return r;S.stripped=0;x=payload(u,x,b);if(S.stripped>0&&typeof console!='undefined'&&console.log)console.log('[allowed-only] stripped '+S.stripped+' video(s) from '+u.pathname);var h=new w.Headers(r.headers);h.delete('content-length');h.delete('content-encoding');return new w.Response(JSON.stringify(x),{status:r.status,statusText:r.statusText,headers:h})}catch(e){return r}}
 function installFetch(){if(typeof w.fetch!='function')return;S.fetch0=w.fetch.bind(w);w.fetch=async function(input,init){var bu=url(input);if(w.__ttShouldBlockAdRequest&&w.__ttShouldBlockAdRequest(bu)){if(typeof w.Response=='function')return new w.Response(null,{status:204,statusText:'No Content'});return{ok:true,status:204,statusText:'No Content'}}var c=await capture(input,init||{}),u=c&&c.u,b=c&&c.b,p=u?ensure():Promise.resolve(null),r=await S.fetch0(input,init);if(!u||!filtapi(u))return r;await p;if(!S.ready)await ensure();return response(r,u,b)};try{w.fetch.__tt=1}catch(e){}}
-function installXhr(){if(typeof w.XMLHttpRequest!='function'||!S.fetch0)return;var p=w.XMLHttpRequest.prototype;if(p.__ao)return;p.__ao=1;var O=p.open,D=p.send,H=p.setRequestHeader,M=new WeakMap;function m(x){var y=M.get(x);if(!y){y={h:{}};M.set(x,y)}return y}function mark(g){try{g.__aog=1}catch(e){}return g}S.arm=function(){try{return armXhr()}catch(e){return false}};function armXhr(){if(!S.fetch0||typeof w.XMLHttpRequest!='function')return false;var q=w.XMLHttpRequest.prototype;if(!q)return false;if(S.xhrArmed)return true;var RT=Object.getOwnPropertyDescriptor(q,'responseText'),R=Object.getOwnPropertyDescriptor(q,'response'),ok=true;try{if(!(RT&&RT.get&&RT.get.__aog)){if(RT&&RT.get&&RT.configurable!==false){Object.defineProperty(q,'responseText',{configurable:true,get:mark(function(){return text(this,RT.get.call(this))})})}else ok=false}}catch(e){ok=false}try{if(!(R&&R.get&&R.get.__aog)){if(R&&R.get&&R.configurable!==false){Object.defineProperty(q,'response',{configurable:true,get:mark(function(){var s=R.get.call(this);if(!isapi(m(this).u))return s;if(this.responseType=='json'&&obj(s)){var y=m(this);if(y.fj!==undefined)return y.fj;S.stripped=0;y.fj=payload(y.u,s,y.b);if(S.stripped>0&&typeof console!='undefined'&&console.log)console.log('[allowed-only] stripped '+S.stripped+' video(s) from '+y.u.pathname);return y.fj}if((this.responseType==''||this.responseType=='text')&&typeof s=='string')return text(this,s);return s})})}else ok=false}}catch(e){ok=false}S.xhrArmed=ok;if(typeof console!='undefined'&&console.log)console.log('[allowed-only] xhr response interception '+(ok?'armed':'pending retry'));return ok}p.open=function(method,u){var y=m(this);y.u=url(u);y.b=null;y.ft=y.fj=undefined;return O.apply(this,arguments)};p.setRequestHeader=function(k,v){m(this).h[k]=v;return H.apply(this,arguments)};try{p.__ttWrap=1}catch(e){}p.send=function(b){var x=this,y=m(x);if(w.__ttShouldBlockAdRequest&&w.__ttShouldBlockAdRequest(y.u)){try{x.abort()}catch(e){}return}if(isapi(y.u)){if(Object.keys(y.h).length)S.hdr=Object.assign({},y.h);cfg();S.key=S.key||y.u.searchParams.get('key');var z=typeof b=='string'&&json(b);y.b=z;if(z&&z.context)S.ctx=S.ctx||z.context}if(!S.xhrArmed)armXhr();if(filtapi(y.u)){var q=w.XMLHttpRequest.prototype,RT=Object.getOwnPropertyDescriptor(q,'responseText'),R=Object.getOwnPropertyDescriptor(q,'response');try{if(!(Object.getOwnPropertyDescriptor(x,'responseText')||{}).__aog&&RT&&RT.get&&RT.get.__aog){Object.defineProperty(x,'responseText',{configurable:true,get:mark(function(){return text(x,RT.get.call(x))})})}}catch(e){}try{if(!(Object.getOwnPropertyDescriptor(x,'response')||{}).__aog&&R&&R.get&&R.get.__aog){Object.defineProperty(x,'response',{configurable:true,get:mark(function(){var s=R.get.call(x);if(this.responseType=='json'&&obj(s)){var yy=m(x);if(yy.fj!==undefined)return yy.fj;S.stripped=0;yy.fj=payload(yy.u,s,yy.b);if(S.stripped>0&&typeof console!='undefined'&&console.log)console.log('[allowed-only] stripped '+S.stripped+' video(s) from '+yy.u.pathname);return yy.fj}if((this.responseType==''||this.responseType=='text')&&typeof s=='string')return text(x,s);return s})})}}catch(e){}}if(filtapi(y.u)&&!S.ready){var q2=ensure();if(!q2&&S.ctx===null&&typeof console!='undefined'&&console.log)console.log('[allowed-only] api request before context: filtering on read');if(q2&&q2.then){q2.then(function(){D.call(x,b)},function(){D.call(x,b)});return}}return D.call(x,b)};function text(x,s){var y=m(x);if(!filtapi(y.u)||typeof s!='string'||!s)return s;if(y.ft!==undefined)return y.ft;var z=json(s);if(!z)return s;S.stripped=0;y.fj=payload(y.u,z,y.b);if(S.stripped>0&&typeof console!='undefined'&&console.log)console.log('[allowed-only] stripped '+S.stripped+' video(s) from '+y.u.pathname);return y.ft=JSON.stringify(y.fj)}armXhr();try{if(typeof w.setTimeout=='function'){w.setTimeout(function(){if(!S.xhrArmed)armXhr()},100);w.setTimeout(function(){if(!S.xhrArmed)armXhr()},500);w.setTimeout(function(){if(!S.xhrArmed)armXhr()},2000);w.setTimeout(function(){if(!S.xhrArmed)armXhr()},6000)}}catch(e){}}
+function installXhr(){if(typeof w.XMLHttpRequest!='function'||!S.fetch0)return;var p=w.XMLHttpRequest.prototype;if(p.__ao)return;p.__ao=1;var O=p.open,D=p.send,H=p.setRequestHeader,M=new WeakMap;function m(x){var y=M.get(x);if(!y){y={h:{}};M.set(x,y)}return y}function mark(g){try{g.__aog=1}catch(e){}return g}S.arm=function(){try{return armXhr()}catch(e){return false}};function armXhr(){if(!S.fetch0||typeof w.XMLHttpRequest!='function')return false;var q=w.XMLHttpRequest.prototype;if(!q)return false;if(S.xhrArmed)return true;var RT=Object.getOwnPropertyDescriptor(q,'responseText'),R=Object.getOwnPropertyDescriptor(q,'response'),ok=true;try{if(!(RT&&RT.get&&RT.get.__aog)){if(RT&&RT.get&&RT.configurable!==false){Object.defineProperty(q,'responseText',{configurable:true,get:mark(function(){return text(this,RT.get.call(this))})})}else ok=false}}catch(e){ok=false}try{if(!(R&&R.get&&R.get.__aog)){if(R&&R.get&&R.configurable!==false){Object.defineProperty(q,'response',{configurable:true,get:mark(function(){var s=R.get.call(this);if(!isapi(m(this).u))return s;if(this.responseType=='json'&&obj(s)){var y=m(this);if(y.fj!==undefined)return y.fj;S.stripped=0;y.fj=payload(y.u,s,y.b);if(S.stripped>0&&typeof console!='undefined'&&console.log)console.log('[allowed-only] stripped '+S.stripped+' video(s) from '+y.u.pathname);return y.fj}if((this.responseType==''||this.responseType=='text')&&typeof s=='string')return text(this,s);return s})})}else ok=false}}catch(e){ok=false}S.xhrArmed=ok;if(typeof console!='undefined'&&console.log)console.log('[allowed-only] xhr response interception '+(ok?'armed':'pending retry'));return ok}p.open=function(method,u){var y=m(this);y.u=url(u);y.b=null;y.ft=y.fj=undefined;return O.apply(this,arguments)};p.setRequestHeader=function(k,v){m(this).h[k]=v;return H.apply(this,arguments)};try{p.__ttWrap=1}catch(e){}p.send=function(b){var x=this,y=m(x);if(w.__ttShouldBlockAdRequest&&w.__ttShouldBlockAdRequest(y.u)){try{x.abort()}catch(e){}return}if(isapi(y.u)){if(Object.keys(y.h).length)S.hdr=Object.assign({},y.h);cfg();S.key=S.key||y.u.searchParams.get('key');var z=typeof b=='string'&&json(b);y.b=z;if(z&&z.context)observeRequestContext(z.context);ticketPage(z)}if(!S.xhrArmed)armXhr();if(filtapi(y.u)){var q=w.XMLHttpRequest.prototype,RT=Object.getOwnPropertyDescriptor(q,'responseText'),R=Object.getOwnPropertyDescriptor(q,'response');try{if(!(Object.getOwnPropertyDescriptor(x,'responseText')||{}).__aog&&RT&&RT.get&&RT.get.__aog){Object.defineProperty(x,'responseText',{configurable:true,get:mark(function(){return text(x,RT.get.call(x))})})}}catch(e){}try{if(!(Object.getOwnPropertyDescriptor(x,'response')||{}).__aog&&R&&R.get&&R.get.__aog){Object.defineProperty(x,'response',{configurable:true,get:mark(function(){var s=R.get.call(x);if(this.responseType=='json'&&obj(s)){var yy=m(x);if(yy.fj!==undefined)return yy.fj;S.stripped=0;yy.fj=payload(yy.u,s,yy.b);if(S.stripped>0&&typeof console!='undefined'&&console.log)console.log('[allowed-only] stripped '+S.stripped+' video(s) from '+yy.u.pathname);return yy.fj}if((this.responseType==''||this.responseType=='text')&&typeof s=='string')return text(x,s);return s})})}}catch(e){}}if(filtapi(y.u)&&!S.ready){var q2=ensure();if(!q2&&S.ctx===null&&typeof console!='undefined'&&console.log)console.log('[allowed-only] api request before context: filtering on read');if(q2&&q2.then){q2.then(function(){D.call(x,b)},function(){D.call(x,b)});return}}return D.call(x,b)};function text(x,s){var y=m(x);if(!filtapi(y.u)||typeof s!='string'||!s)return s;if(y.ft!==undefined)return y.ft;var z=json(s);if(!z)return s;S.stripped=0;y.fj=payload(y.u,z,y.b);if(S.stripped>0&&typeof console!='undefined'&&console.log)console.log('[allowed-only] stripped '+S.stripped+' video(s) from '+y.u.pathname);return y.ft=JSON.stringify(y.fj)}armXhr();try{if(typeof w.setTimeout=='function'){w.setTimeout(function(){if(!S.xhrArmed)armXhr()},100);w.setTimeout(function(){if(!S.xhrArmed)armXhr()},500);w.setTimeout(function(){if(!S.xhrArmed)armXhr()},2000);w.setTimeout(function(){if(!S.xhrArmed)armXhr()},6000)}}catch(e){}}
 function bridge(){try{if(w.HTMLMediaElementExtension&&w.HTMLMediaElement&&w.HTMLMediaElement.prototype)w.HTMLMediaElement.prototype.canPlayType=w.HTMLMediaElementExtension.canPlayType}catch(e){}}
 function routeVideoId(){try{var l=w.location;if(!l)return null;var u=new URL(l.href||'https://www.youtube.com/');var v=u.searchParams.get('v');if(v&&/^[\w-]+$/.test(v))return v;var pm=/\/watch\/([\w-]+)/.exec(u.pathname);if(pm)return pm[1];var s=u.hash||'';if(s.indexOf('watch')>=0){var qi=s.indexOf('?');if(qi>=0){try{var hv=new URLSearchParams(s.slice(qi+1)).get('v');if(hv&&/^[\w-]+$/.test(hv))return hv}catch(e){}}var hm=/watch\/([\w-]+)/.exec(s);if(hm)return hm[1]}return null}catch(e){return null}}
 function mediaDecision(v){
@@ -1371,8 +1449,25 @@ function installAdJsonHooks(j){
     var parse=j.parse;
     var wrappedParse=function(){
       var result=parse.apply(this,arguments);
-      if(result&&typeof result==='object'&&!Array.isArray(result)&&
-          (result.videoDetails||result.streamingData||result.playabilityStatus)&&featureEnabled('adblock'))clearPlayerAdFields(result);
+      if(!result||typeof result!=='object')return result;
+      var raw=arguments[0];
+      // Some queue loads parse a watch wrapper, not a top-level player.
+      // Avoid walking unrelated JSON on the render path. Do not rewrite the
+      // video, playback status, account, metadata or arbitrary strings.
+      if(typeof raw==='string'&&(/"(?:adPlacements|playerAds|adSlots)"\s*:/.test(raw))
+          &&featureEnabled('adblock')){
+        var pending=[result],seen=typeof arguments[1]==='function'?new WeakSet:null;
+        while(pending.length){
+          var node=pending.pop();
+          if(seen){if(seen.has(node))continue;seen.add(node)}
+          if(node.videoDetails||node.streamingData||node.playabilityStatus)clearPlayerAdFields(node);
+          var keys=Object.keys(node);
+          for(var n=0;n<keys.length;n++){
+            var child=node[keys[n]];
+            if(child&&typeof child==='object')pending.push(child);
+          }
+        }
+      }
       return result;
     };
     wrappedParse.__ttAdFields=1;j.parse=wrappedParse;

@@ -143,6 +143,22 @@ void (async () => {
     assert.deepStrictEqual(embedded.adSlots, []);
     assert.strictEqual(embedded.playerAds, false);
     assert.deepStrictEqual(embedded.streamingData.formats, [1]);
+    // A channel mix may prefetch the player inside a watch-next envelope,
+    // including multiple candidates. These are parser fixtures, not captures.
+    const mix = { playlistId:'RDfixture', contents:[
+      {playerResponse:{videoDetails:{videoId:'liked1'},streamingData:{formats:[1]},
+        adPlacements:[{adPlacementRenderer:{}}],playerAds:[1],adSlots:[1]}},
+      {playerResponse:{videoDetails:{videoId:'liked2'},adSlots:[2]}},
+      {metadata:{adSlots:['not player data']}},
+    ]};
+    const prepared=pageJson.parse(JSON.stringify(mix));
+    assert.deepStrictEqual(prepared.contents[0].playerResponse.adPlacements,[]);
+    assert.deepStrictEqual(prepared.contents[0].playerResponse.adSlots,[]);
+    assert.deepStrictEqual(prepared.contents[1].playerResponse.adSlots,[]);
+    assert.strictEqual(prepared.contents[0].playerResponse.playerAds,false);
+    assert.deepStrictEqual(prepared.contents[0].playerResponse.streamingData.formats,[1]);
+    assert.strictEqual(prepared.contents[0].playerResponse.videoDetails.videoId,'liked1');
+    assert.deepStrictEqual(prepared.contents[2].metadata,mix.contents[2].metadata);
     const request = { videoId: 'liked1', playbackContext: { contentPlaybackContext: { signatureTimestamp: 12 } } };
     const outgoing = JSON.parse(pageJson.stringify(request));
     assert.strictEqual(outgoing.playbackContext.contentPlaybackContext.isInlinePlaybackNoAd, true);
@@ -156,6 +172,7 @@ void (async () => {
     assert.strictEqual(reel.entries.length, 1);
     assert.strictEqual(reel.entries[0].command.reelWatchEndpoint.videoId, 'content');
     mod.setFeature('adblock', 'off');
+    assert.deepStrictEqual(pageJson.parse(JSON.stringify(mix)), mix,'disabled filtering must preserve embedded queue data');
     assert.strictEqual(pageJson.stringify(request), JSON.stringify(request));
     assert.deepStrictEqual(pageJson.parse('{"videoDetails":{},"adSlots":[1]}').adSlots, [1]);
     mod.setFeature('adblock', 'on');
