@@ -1386,8 +1386,28 @@ S.sponsorCategories=S.sponsorCategories||defaultSponsorCategories();S.sponsorSeg
 function store(){try{return g.localStorage||null}catch(e){return null}}
 function defaults(){return{adblock:'on',sponsorblock:'on',dearrow:'on'}}
 function defaultSponsorCategories(){return{sponsor:'on',intro:'on',outro:'on',interaction:'on',selfpromo:'on',preview:'on',filler:'on',music_offtopic:'on'}}
-function rememberAllowedDomNames(x){function r(n){if(!n||typeof n!=='object')return;if(A.firstVideoId(n)&&A.allowed(A.firstVideoId(n),A.firstChannelId(n)))A.collectChannelNames(n);if(Array.isArray(n)){for(var i=0;i<n.length;i++)r(n[i])}else Object.keys(n).forEach(function(k){r(n[k])})}r(x);return S.allowedNames}
-function allowedVideoIds(x){var out=[],seen={};function r(n){if(!n||typeof n!=='object')return;var v=A.firstVideoId(n);if(v&&A.allowed(v,A.firstChannelId(n))&&!seen[v]){seen[v]=1;out.push(v)}if(Array.isArray(n)){for(var i=0;i<n.length;i++)r(n[i])}else Object.keys(n).forEach(function(k){r(n[k])})}r(x);return out}
+// The same display cards feed both name retention and the optional branding
+// queue. Inspect each node once. A collected ancestor already included all
+// its descendants' names, but approvals still apply independently to each ID.
+function rememberAllowedDomNames(x, ids){
+  var seen=ids?new Set():null;
+  function scan(n,covered){
+    if(!n||typeof n!=='object')return;
+    if(Array.isArray(n)){
+      for(var i=0;i<n.length;i++)scan(n[i],covered);
+      return;
+    }
+    var v=A.firstVideoId(n);
+    if(v&&A.allowed(v,A.firstChannelId(n))){
+      if(!covered){A.collectChannelNames(n);covered=true}
+      if(seen&&!seen.has(v)){seen.add(v);ids.push(v)}
+    }
+    if(covered&&!ids)return;
+    var keys=Object.keys(n);
+    for(var j=0;j<keys.length;j++)scan(n[keys[j]],covered);
+  }
+  scan(x,false);return S.allowedNames;
+}
 function norm(v,d){return v==='on'||v==='off'?v:d}
 function loadSettings(){var d=defaults(),st=store(),x=null;try{x=st&&st.getItem(SET);x=x?JSON.parse(x):null}catch(e){}if(x&&typeof x==='object')Object.keys(d).forEach(function(k){d[k]=norm(x[k],d[k])});S.features=d;S.settingsLoaded='on';try{if(st)st.setItem(SET,JSON.stringify(d))}catch(e){}loadSponsor();loadSpeed();return Object.assign({},d)}
 function readySettings(){if(S.settingsLoaded!=='on')loadSettings()}
@@ -1548,8 +1568,9 @@ function pumpDeArrowQueue(){
   }
 }
 function queueDeArrowFromPayload(x){
-  if(!featureEnabled('dearrow')||!g.document)return;
-  var ids=allowedVideoIds(x);
+  var ids=featureEnabled('dearrow')&&g.document?[]:null;
+  rememberAllowedDomNames(x,ids);
+  if(!ids)return;
   for(var i=0;i<ids.length&&S.dearrowQueue.size<DEARROW_QUEUE_LIMIT;i++){
     if(!S.dearrowActive.has(ids[i]))S.dearrowQueue.add(ids[i]);
   }
@@ -1559,7 +1580,7 @@ function refresh(v){if(!v||!S.ready||!A.allowed(v))return;var d=g.document,m=d&&
 function onRouteChanged(){var n=enhancedSweep();if(isSettingsRoute()){if(S.settingsRouteShown!=='on'){S.settingsRouteShown='on';openSettings()}}else S.settingsRouteShown='off';refresh(routeVideoId());return n}
 function installEnhancements(){loadSettings();if(g.document&&g.location)installAdJsonHooks(g.JSON);installRouteObserver();var d=g.document;if(d&&d.addEventListener&&S.settingsKeys!=='on'){d.addEventListener('keydown',key,true);d.addEventListener('canplay',function(e){applyPlaybackSpeed(e.target)},true);S.settingsKeys='on'}applyAllSpeed()}
 g.__ttShouldBlockAdRequest=shouldBlockAdRequest;
-g.__ttEnhancePayload=function(u,x){rememberAllowedDomNames(x);queueDeArrowFromPayload(x);return sanitizeAdPayload(x)};
+g.__ttEnhancePayload=function(u,x){queueDeArrowFromPayload(x);return sanitizeAdPayload(x)};
 var oldFilter=A.filterTree;A.filterTree=function(x){var y=oldFilter(x);rememberAllowedDomNames(y);return sanitizeAdPayload(y)};A.sweepDom=enhancedSweep;A.shouldBlockAdRequest=shouldBlockAdRequest;A.sanitizeAdPayload=sanitizeAdPayload;A.installAdJsonHooks=installAdJsonHooks;A.defaultFeatures=defaults;A.loadSettings=loadSettings;A.saveSettings=saveSettings;A.featureEnabled=featureEnabled;A.setFeature=setFeature;A.ensureSettingsUi=ensureSettingsUi;A.openSettings=openSettings;A.closeSettings=closeSettings;A.defaultSponsorCategories=defaultSponsorCategories;A.setSponsorCategory=setSponsorCategory;A.parseSponsorSegments=parseSponsorSegments;A.sponsorBlockUrl=sponsorBlockUrl;A.fetchSponsorSegments=fetchSponsor;A.maybeSkipSponsor=maybeSkipSponsor;A.selectDeArrowTitle=selectDeArrowTitle;A.selectDeArrowThumbnail=selectDeArrowThumbnail;A.deArrowThumbnailUrl=deArrowThumbnailUrl;A.applyDeArrowDom=applyDeArrowDom;A.fetchBranding=fetchBranding;A.normalizePlaybackSpeed=normalizePlaybackSpeed;A.setPlaybackSpeed=setPlaybackSpeed;A.getPlaybackSpeed=getPlaybackSpeed;A.applyPlaybackSpeed=applyPlaybackSpeed;A.isWatchRoute=isWatchRoute;A.isSettingsRoute=isSettingsRoute;A.installRouteObserver=installRouteObserver;A.onRouteChanged=onRouteChanged;A.elementVideoId=elementVideoId;A.refreshEnhancements=refresh;
 var oldInstall=A.install;A.install=function(){var r=oldInstall.apply(this,arguments);installEnhancements();return r};
 if(typeof module!='undefined'&&module.exports)module.exports=A;

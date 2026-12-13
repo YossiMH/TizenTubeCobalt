@@ -180,6 +180,35 @@ void (async () => {
     }
   }
 
+  {
+    // Names and optional branding must inspect a nested tile once, never
+    // enqueueing an unapproved child or an off-screen community thumbnail.
+    const lookup=mod.collectChannelNames, oldDocument=global.document;
+    const oldFetch=S.fetch0;
+    const pending=[];
+    let scans=0;
+    S.fetch0=async function(){await new Promise(r=>pending.push(r)); return {ok:false}};
+    global.document={querySelectorAll:()=>[]};
+    S.allowedNames.clear();
+    S.dearrowActive.clear();S.dearrowQueue.clear();
+    const tile=(videoId,name)=>({tileRenderer:{contentId:videoId,contentType:'TILE_CONTENT_TYPE_VIDEO',
+      onSelectCommand:{watchEndpoint:{videoId}},
+      ownerText:{runs:[{text:name}]}, channelId:'UCaaaaaaaaaaaaaaaaaaaaaa'}});
+    mod.collectChannelNames=function(value){scans++;return lookup(value)};
+    try{
+      const result=mod.processApiPayload({pathname:'/youtubei/v1/search'},
+        {contents:[tile('allowed1','Kept Owner'),tile('blocked1','Blocked Owner')]},{});
+      assert.equal(result.contents.length,1);
+      assert.deepEqual([...S.allowedNames],['kept owner']);
+      assert.deepEqual([...S.dearrowActive],['allowed1']);
+      assert.equal(scans,1,'a covered owner subtree must not be repeatedly rescanned');
+    } finally {
+      mod.collectChannelNames=lookup;
+      await Promise.resolve();
+      pending.forEach(r=>r());S.fetch0=oldFetch;global.document=oldDocument;
+    }
+  }
+
   console.log('All TizenTube DeArrow tests passed.');
 })().catch(error => {
   console.error(error);
