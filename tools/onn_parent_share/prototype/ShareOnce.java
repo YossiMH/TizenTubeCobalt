@@ -112,7 +112,8 @@ final class ShareOnce {
         return policy.allowedNow() && policy.epoch() == epoch;
     }
     synchronized byte[] challenge(String id) {
-        if (!valid(id) || !policy.allowedNow()) return null;
+        if (!policy.allowedNow()) { cancel(); return null; }
+        if (!valid(id)) return null;
         if (stage != Stage.NONE && !current()
                 || stage == Stage.CHALLENGED && !recent(opened, OFFER_MS)
                 || stage == Stage.SELECTED && !recent(authorized, START_MS)
