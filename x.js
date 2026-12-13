@@ -171,6 +171,7 @@ function cont(x){var a=[];function add(c){if(typeof c=='string'&&c&&a.indexOf(c)
 function json(s){try{return typeof s=='string'&&s?JSON.parse(s):null}catch(e){return null}}
 function authed(){try{return Object.keys(S.hdr).some(function(k){return k.toLowerCase()=='authorization'&&!!S.hdr[k]})||(S.ctx&&S.ctx.user&&(S.ctx.user.onBehalfOfUser||S.ctx.user.delegatedThirdPartyIdentity||S.ctx.user.authenticatedUser))}catch(e){return false}}
 function resetAccountLists(){
+  pollWork={likes:0,saved:0};
   S.ready=false;
   S.p=null;
   S.liked.clear();
@@ -370,9 +371,9 @@ function installShuffleControls(){
 function headers(h){var o={};try{var H=new w.Headers(h);H.forEach(function(v,k){o[k]=v});return o}catch(e){}if(obj(h))Object.keys(h).forEach(function(k){o[k]=h[k]});return o}
 async function capture(input,init){var u=url(input);if(!isapi(u))return null;cfg();S.key=S.key||u.searchParams.get('key');var h=headers(init&&init.headers||input&&input.headers);if(Object.keys(h).length)S.hdr=h;var t='';if(init&&typeof init.body=='string')t=init.body;else try{if(input&&input.clone)t=await input.clone().text()}catch(e){}var b=json(t);if(b&&b.context)observeRequestContext(b.context);ticketPage(b);return{u:u,b:b}}
 function apiurl(ep,base){var u=new URL('/youtubei/v1/'+ep,base||(w.location&&w.location.origin)||'https://www.youtube.com/');if(S.key)u.searchParams.set('key',S.key);return u.toString()}
-async function post(ep,b,base){var account=S.ctx,h=Object.assign({},S.hdr);h['content-type']='application/json';delete h['content-length'];var f=S.fetch0||(typeof w.fetch=='function'?w.fetch.bind(w):null);var r=await f(apiurl(ep,base),{method:'POST',credentials:'include',headers:h,body:JSON.stringify(Object.assign({context:S.ctx},b||{}))});if(!r.ok)throw Error(ep+' '+r.status);var body=await r.json();if(S.ctx!==account)throw Error('stale account response');return body}
-async function pages(ep,b,collect,max,base){var q=[b],seen=new Set,n=0;while(q.length&&n<(max||120)){var x=await post(ep,q.shift(),base);collect(x);n++;cont(x).forEach(function(c){if(!seen.has(c)){seen.add(c);q.push({continuation:c})}})}return n}
-async function optionalPages(ep,b,collect,max,base){try{return await pages(ep,b,collect,max,base)}catch(e){return 0}}
+async function post(ep,b,base,signal){var account=S.ctx,h=Object.assign({},S.hdr);h['content-type']='application/json';delete h['content-length'];var f=S.fetch0||(typeof w.fetch=='function'?w.fetch.bind(w):null);var init={method:'POST',credentials:'include',headers:h,body:JSON.stringify(Object.assign({context:S.ctx},b||{}))};if(signal)init.signal=signal;var r=await f(apiurl(ep,base),init);if(!r.ok)throw Error(ep+' '+r.status);var body=await r.json();if(S.ctx!==account)throw Error('stale account response');return body}
+async function pages(ep,b,collect,max,base,lane){var q=[b],seen=new Set,n=0;while(q.length&&n<(max||120)){var x=lane?await libraryPost(ep,q.shift(),base,lane):await post(ep,q.shift(),base);collect(x);n++;cont(x).forEach(function(c){if(!seen.has(c)){seen.add(c);q.push({continuation:c})}})}return n}
+async function optionalPages(ep,b,collect,max,base,lane){try{return await pages(ep,b,collect,max,base,lane)}catch(e){return 0}}
 // Morning eligibility comes only from a fresh, authenticated, complete playlist response.
 var MORNING_PLAYLIST='PLxKlPmCFYxy9y498dCB1tIddaxZz3OQCA';
 var MORNING_HISTORY_MAX_PAGES=40,MORNING_HISTORY_MAX_VIDEOS=512;
@@ -1032,6 +1033,28 @@ function watchMorningLifecycle(){
 // parallel playlist reads avoid issuing a request for every saved list at once.
 var ACCOUNT_LIBRARY_SYNC_MS=30000,SAVED_PLAYLIST_CONCURRENCY=3,SAVED_PLAYLIST_PAGE_LIMIT=120;
 var LIBRARY_RECHECK_MS=180000;
+var pollWork={likes:0,saved:0};
+// Limit background account reads only. Apply the deadline to JSON too.
+// Older TV runtimes may not cancel fetches. Allow one replacement wave,
+// and retain unsettled reads against that account's budget until they settle.
+async function libraryPost(ep,b,base,lane){
+  var owner=pollWork,limit=lane==='likes'?2:2*SAVED_PLAYLIST_CONCURRENCY;
+  if(owner[lane]>=limit)throw Error('account refresh busy');
+  var controller=typeof w.AbortController==='function'?new w.AbortController():null,timer;
+  owner[lane]++;
+  var request=post(ep,b,base,controller&&controller.signal);
+  function release(){owner[lane]--}
+  request.then(release,release);
+  if(typeof w.setTimeout!=='function')return request;
+  var deadline=new Promise(function(resolve,reject){
+    timer=w.setTimeout(function(){
+      reject(Error('account refresh timeout'));
+      if(controller)controller.abort();
+    },12000);
+  });
+  try{return await Promise.race([request,deadline])}
+  finally{if(typeof w.clearTimeout==='function')w.clearTimeout(timer)}
+}
 function libraryAccountCurrent(context){return S.loggedIn===true&&S.ctx===context}
 function rebuildSavedMembership(){
   S.playlist.clear();
@@ -1044,7 +1067,7 @@ async function refreshSavedPlaylistIndex(env,context){
   var indexPages=await optionalPages('browse',{browseId:'FElibrary',params:'FEplaylist_aggregation'},function(x){
     if(!libraryAccountCurrent(context)||!trusted(x))throw Error('saved playlist library unavailable');
     collectPlaylistIds(x,present);learnSavedPlaylistIds(x);
-  },8,env.apiBase);
+  },8,env.apiBase,'saved');
   // Only a completed account index may revoke a saved-list permission.
   if(indexPages>0&&indexPages<8&&libraryAccountCurrent(context)){
     retirePages('FElibrary');
@@ -1065,30 +1088,30 @@ async function refreshSavedPlaylistIndex(env,context){
     }).sort(function(a,b){return (S.playlistChecked.get(a)||0)-(S.playlistChecked.get(b)||0)})
       .slice(0,SAVED_PLAYLIST_CONCURRENCY).forEach(function(id){S.pendingSavedPlaylists.add(id)});
   }
-  var ids=Array.from(S.pendingSavedPlaylists);
-  for(var i=0;i<ids.length&&libraryAccountCurrent(context);i+=SAVED_PLAYLIST_CONCURRENCY){
-    var changed=false;
-    await Promise.all(ids.slice(i,i+SAVED_PLAYLIST_CONCURRENCY).map(async function(id){
+  var ids=Array.from(S.pendingSavedPlaylists),next=0;
+  async function worker(){
+    while(next<ids.length&&libraryAccountCurrent(context)){
+      var id=ids[next++];
       var currentMembers=new Set,stamp=S.playlistFingerprints.get(id);
       var n=await optionalPages('browse',{browseId:id},function(x){
         if(!libraryAccountCurrent(context)||!S.savedPlaylists.has(id)||!trusted(x))throw Error('saved playlist unavailable');
         var members=playlistItems(x);
         members.forEach(function(v){currentMembers.add(v)});
         rememberPlaylistPage(x,id,members,[]);
-      },SAVED_PLAYLIST_PAGE_LIMIT,env.apiBase);
+      },SAVED_PLAYLIST_PAGE_LIMIT,env.apiBase,'saved');
       // Keep failed or capped traversals pending for the next library refresh.
       if(n>0&&n<SAVED_PLAYLIST_PAGE_LIMIT&&libraryAccountCurrent(context)&&S.savedPlaylists.has(id)){
-        if(stamp!==S.playlistFingerprints.get(id))return;
+        if(stamp!==S.playlistFingerprints.get(id))continue;
         var old=S.playlistMembers.get(id);
-        if(old&&old.size!==currentMembers.size)changed=true;
+        var removed=old&&old.size!==currentMembers.size;
         retirePages(id);S.playlistMembers.set(id,currentMembers);S.playlistChecked.set(id,Date.now());
         S.pendingSavedPlaylists.delete(id);S.completePlaylists.add(id);
+        // Members arrive incrementally. Rebuild only for actual removals.
+        if(removed)rebuildSavedMembership();
       }
-    }));
-    // Rows already arrive incrementally. Rebuild the union only for actual
-    // removals, once per batch, not once for every newly downloaded playlist.
-    if(changed&&libraryAccountCurrent(context))rebuildSavedMembership();
+    }
   }
+  await Promise.all(ids.slice(0,SAVED_PLAYLIST_CONCURRENCY).map(worker));
 }
 function ownLibrarySync(tasks){
   var job=Promise.allSettled(tasks);
@@ -1101,7 +1124,7 @@ function ownLibrarySync(tasks){
 // A complete initial read and any changed first page follow every liked
 // continuation; unchanged heads avoid repeatedly downloading all the pages.
 async function refreshLikes(env,context,full){
-  var first=await post('browse',{browseId:'VLLL'},env.apiBase);
+  var first=await libraryPost('browse',{browseId:'VLLL'},env.apiBase,'likes');
   if(!libraryAccountCurrent(context)||!trusted(first))throw Error('liked videos unavailable');
   var collected=playlistItems(first),head=Array.from(collected).join(',');
   var q=cont(first),seen=new Set(q),n=1;
@@ -1109,7 +1132,7 @@ async function refreshLikes(env,context,full){
   if(!full&&S.likedComplete&&S.likedHead===head&&Date.now()-S.likesChecked<LIBRARY_RECHECK_MS)return;
   S.likedComplete=false;S.completePlaylists.delete('VLLL');
   while(q.length&&n<SAVED_PLAYLIST_PAGE_LIMIT){
-    var x=await post('browse',{continuation:q.shift()},env.apiBase);
+    var x=await libraryPost('browse',{continuation:q.shift()},env.apiBase,'likes');
     if(!libraryAccountCurrent(context)||!trusted(x))throw Error('liked continuation unavailable');
     var members=playlistItems(x),tokens=cont(x);
     members.forEach(function(v){collected.add(v)});
@@ -1150,18 +1173,40 @@ function pumpAccountLibrarySync(){
   if(!w.document||w.document.hidden||routeVideoId()||morningStartupLeaseLive()||schoolBannerLeaseLive()||Date.now()<S.librarySyncAfter)return;
   refreshRecentAccountLibrary({});
 }
-async function accountLibraries(env){env=env||{};var context=S.ctx,collections=new Set,librarySource={ownership:'account',provenance:'account-library',endpoint:'FEmusic_library'},collectionSource={ownership:'account',provenance:'account-collection',endpoint:'FEmusic_library',collection:'artist-album'};await refreshSavedPlaylistIndex(env,context);var musicPage=function(source){return function(x){collectMusicLibraryVideoIds(x,S.music,source);collectMusicCollectionVideoIds(x,S.music,collectionSource);collectMusicCollectionBrowseIds(x,collections,collectionSource)}};await optionalPages('browse',{browseId:'FEmusic_library',params:'FEmusic_last_played'},musicPage(librarySource),12,env.apiBase);await Promise.all(Array.from(collections).map(function(id){return optionalPages('browse',{browseId:id},function(x){return collectMusicLibraryVideoIds(x,S.music,{ownership:'account',provenance:'account-collection',endpoint:id,collection:'artist-album'})},12,env.apiBase)}));await optionalPages('browse',{browseId:'FEstorefront',params:'ogUCKAQ='},collectPurchasedVideoIds,12,env.apiBase);return S.accountVideos}
+async function accountLibraries(env){
+  env=env||{};
+  var context=S.ctx;
+  await refreshSavedPlaylistIndex(env,context);
+  if(libraryAccountCurrent(context))return optionalLibraryMedia(env,context);
+}
+async function optionalLibraryMedia(env,context){
+  var collections=new Set,librarySource={ownership:'account',provenance:'account-library',endpoint:'FEmusic_library'},collectionSource={ownership:'account',provenance:'account-collection',endpoint:'FEmusic_library',collection:'artist-album'};
+  var musicPage=function(source){return function(x){collectMusicLibraryVideoIds(x,S.music,source);collectMusicCollectionVideoIds(x,S.music,collectionSource);collectMusicCollectionBrowseIds(x,collections,collectionSource)}};await optionalPages('browse',{browseId:'FEmusic_library',params:'FEmusic_last_played'},musicPage(librarySource),12,env.apiBase);
+  var ids=Array.from(collections),next=0;
+  async function worker(){
+    while(next<ids.length&&libraryAccountCurrent(context)){
+      var id=ids[next++];
+      await optionalPages('browse',{browseId:id},function(x){return collectMusicLibraryVideoIds(x,S.music,{ownership:'account',provenance:'account-collection',endpoint:id,collection:'artist-album'})},12,env.apiBase);
+    }
+  }
+  await Promise.all(ids.slice(0,2).map(worker));
+  if(libraryAccountCurrent(context))await optionalPages('browse',{browseId:'FEstorefront',params:'ogUCKAQ='},collectPurchasedVideoIds,12,env.apiBase);
+  return S.accountVideos;
+}
 function startBackgroundEnrichment(env){
   env=env||{};
   var context=S.ctx;
   S.librarySyncAfter=Date.now()+ACCOUNT_LIBRARY_SYNC_MS;
   var run=function(){
     if(!libraryAccountCurrent(context)||S.librarySync)return;
-    ownLibrarySync([
-      syncLikes(env,context,true),
+    var saved=refreshSavedPlaylistIndex(env,context);
+    ownLibrarySync([syncLikes(env,context,true),saved]);
+    // Optional music, guide and history must not extend the saved-list lock.
+    Promise.allSettled([
       optionalPages('browse',{browseId:'FEchannels'},channels,8,env.apiBase),
-      post('guide',{},env.apiBase).then(function(x){guide(x)}),
-      accountLibraries(env),publishMorningProgress(env)
+      post('guide',{},env.apiBase).then(function(x){if(libraryAccountCurrent(context))guide(x)}),
+      saved.then(function(){if(libraryAccountCurrent(context))return optionalLibraryMedia(env,context)}),
+      publishMorningProgress(env)
     ]);
   };
   if(typeof w.setTimeout=='function')w.setTimeout(run,2500);else Promise.resolve().then(run);
