@@ -11,9 +11,12 @@ function reset() {
   mod.state.loggedIn = true;
   mod.state.ready = true;
   mod.state.booting = false;
+  mod.state.likedHead = null;
+  mod.state.likedComplete = false;
   for (const stateName of [
     'playlist', 'savedPlaylists', 'savedPlaylistContinuations',
     'savedLibraryContinuations', 'likedContinuations', 'pendingSavedPlaylists',
+    'playlistMembers', 'playlistTokenOwners', 'completePlaylists', 'playlistFingerprints',
     'music', 'purchased', 'accountVideos',
   ]) {
     const memberships = mod.state[stateName];
@@ -388,6 +391,48 @@ const tests = {
     } finally {
       Object.assign(state, previous);
     }
+  },
+  'real-tv-playlist-continuation': () => {
+    reset();
+    const page = { continuationContents: { playlistVideoListContinuation: {
+      contents: [{ tileRenderer: { contentType: 'TILE_CONTENT_TYPE_VIDEO',
+        contentId: 'abcdefghijk', onSelectCommand: { watchEndpoint: { videoId: 'abcdefghijk' } } } }],
+      continuations: [{ nextContinuationData: { continuation: 'next-page' } }],
+    } }, unrelated: { tileRenderer: { contentType: 'TILE_CONTENT_TYPE_VIDEO', contentId: 'lmnopqrstuv' } } };
+    assert.deepStrictEqual([...mod.collectLikedVideoIds(page, new Set())], ['abcdefghijk']);
+    assert.deepStrictEqual([...mod.collectPlaylistVideoIds(page, new Set())], ['abcdefghijk']);
+    mod.learnAccountPlaylistResponse(page, { browseId: 'VLLL' });
+    assert.ok(mod.allowed('abcdefghijk'));
+    assert.strictEqual(mod.allowed('lmnopqrstuv'), false);
+    assert.ok(mod.state.likedContinuations.has('next-page'));
+    assert.deepStrictEqual([...mod.state.playlistMembers.get('VLLL')], ['abcdefghijk']);
+  },
+  'saved-playlist-update-and-removal': async () => {
+    reset();
+    const state=mod.state,previous={fetch0:state.fetch0,ctx:state.ctx,librarySync:state.librarySync,librarySyncAfter:state.librarySyncAfter};
+    state.ctx={};state.librarySync=null;
+    let revision=1;
+    state.fetch0=async(url,init)=>{
+      const id=JSON.parse(init.body).browseId;
+      let result;
+      if(id==='VLLL')result={contents:[]};
+      else if(id==='FElibrary')result={contents:revision===3?[]:[{tileRenderer:{
+        contentType:'TILE_CONTENT_TYPE_PLAYLIST',contentId:'PLchanged',
+        metadata:{tileMetadataRenderer:{title:{simpleText:'Saved'},lines:[{simpleText:'version '+revision}]}}
+      }}]};
+      else if(id==='VLPLchanged')result={contents:[{playlistVideoRenderer:{videoId:revision===1?'old-member':'new-member'}}]};
+      else throw Error('unexpected request');
+      return {ok:true,json:async()=>result};
+    };
+    try{
+      await mod.refreshRecentAccountLibrary({});
+      assert.strictEqual(mod.allowed('old-member'),true);
+      revision=2;await mod.refreshRecentAccountLibrary({});
+      assert.strictEqual(mod.allowed('old-member'),false);
+      assert.strictEqual(mod.allowed('new-member'),true);
+      revision=3;await mod.refreshRecentAccountLibrary({});
+      assert.strictEqual(mod.allowed('new-member'),false);
+    }finally{Object.assign(state,previous)}
   },
   'playlist-membership': () => {
     reset();
