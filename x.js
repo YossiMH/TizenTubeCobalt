@@ -1488,7 +1488,7 @@ function installMediaGuard(){try{
     nc.__ttMedia=1;U.createObjectURL=nc;
   }
 }catch(e){}}
-function guard(){if(!S.installed)return;try{if(typeof w.XMLHttpRequest=='function'){var q=w.XMLHttpRequest.prototype;if(q&&!q.__ttWrap){delete q.__ao;try{installXhr()}catch(e){S.armFail++}}else if(!S.xhrArmed&&S.arm){S.arm()}}if(typeof w.fetch=='function'&&(!w.fetch.__tt||!S.fetch0)){installFetch()}if(w.HTMLMediaElement)installMediaGuard()}catch(e){}}function install(){if(S.installed)return;S.installed=true;bridge();installFetch();installXhr();installMediaGuard();installRouteGate();installShuffleControls();cfg();renderStatus();watchStatus();watchMorningLifecycle();guard();if(typeof console!='undefined'&&console.log)console.log('[allowed-only] filter active');if(S.ctx)ensure()}
+function guard(){if(!S.installed)return;try{if(typeof w.XMLHttpRequest=='function'){var q=w.XMLHttpRequest.prototype;if(q&&!q.__ttWrap){delete q.__ao;try{installXhr()}catch(e){S.armFail++}}else if(!S.xhrArmed&&S.arm){S.arm()}}if(typeof w.fetch=='function'&&(!w.fetch.__tt||!S.fetch0)){installFetch()}if(w.HTMLMediaElement)installMediaGuard()}catch(e){}}function install(){if(S.installed)return;S.installed=true;bridge();installFetch();installXhr();installMediaGuard();installRouteGate();installShuffleControls();cfg();renderStatus();watchStatus();watchMorningLifecycle();guard();if(typeof console!='undefined'&&console.log)console.log('[allowed-only] filter active [tv-links-20261213]');if(S.ctx)ensure()}
 w.__ttAllowedOnly={install:install,state:S,allowed:ok,configure:cfg,filterTree:filter,blockPlayerResponse:player,collectLikedVideoIds:liked,collectAllChannelIds:channels,collectGuideSubscriptionIds:guide,responseChannelId:responseChannelId,rememberChannelPageVideos:rememberChannelPageVideos,collectPlaylistIds:collectPlaylistIds,collectPlaylistVideoIds:collectPlaylistVideoIds,playlistItems:playlistItems,addPlaylistShuffleControl:addPlaylistShuffleControl,shuffleOrder:shuffleOrder,startPlaylistShuffle:startPlaylistShuffle,installShuffleResolver:installShuffleResolver,playNextShuffled:playNextShuffled,learnAccountPlaylistResponse:learnAccountPlaylistResponse,processApiPayload:payload,collectMusicLibraryVideoIds:collectMusicLibraryVideoIds,collectMusicCollectionVideoIds:collectMusicCollectionVideoIds,collectMusicCollectionBrowseIds:collectMusicCollectionBrowseIds,collectPurchasedVideoIds:collectPurchasedVideoIds,accountLibraries:accountLibraries,refreshRecentAccountLibrary:refreshRecentAccountLibrary,startBackgroundEnrichment:startBackgroundEnrichment,continuationTokens:cont,firstVideoId:vid,firstChannelId:authcid,discoverChannelId:cid,videoOwnerChannelId:vcid,addPageStyle:addPageStyle,BLOCK_REASON:REASON,statusText:statusText,renderStatus:renderStatus,statusTick:statusTick,guard:guard,routeVideoId:routeVideoId,mediaDecision:mediaDecision,installMediaGuard:installMediaGuard,verifyDirectVideo:verifyDirectVideo,gateDirectRoute:gateDirectRoute,installRouteGate:installRouteGate,retryDelaySchedule:retryDelaySchedule,bootWithRetry:bootWithRetry,filtapi:filtapi,collectChannelNames:collectChannelNames,tileShouldStay:tileShouldStay,sweepDom:sweepDom,collectMorningProgress:collectMorningProgress,validMorningHistory:validMorningHistory,publishMorningProgress:publishMorningProgress,morningStatusPayload:morningStatusPayload,morningProgressFresh:morningProgressFresh,refreshMorningProgressOnFocus:refreshMorningProgressOnFocus,requestMorningProgress:requestMorningProgress,morningHistoryForRun:morningHistoryForRun,writeMorningProgress:writeMorningProgress,writeMorningPlaying:writeMorningPlaying,publishMorningPlaying:publishMorningPlaying,setSchoolBannerLease:setSchoolBannerLease,setMorningStartupLease:setMorningStartupLease};return w.__ttAllowedOnly;
 });
 
@@ -1626,7 +1626,48 @@ function routeVideoId(){return A.routeVideoId()}
 function isWatchRoute(){try{if(routeVideoId())return true;var l=g.location;if(!l)return false;return /watch/.test(new URL(l.href||'https://www.youtube.com/').pathname+(l.hash||''))}catch(e){return false}}
 function isSettingsRoute(){try{var l=g.location;if(!l)return false;var u=new URL(l.href||'https://www.youtube.com/');return /(?:^|[\/#])settings(?:[\/?#]|$)|preferences/i.test(u.pathname+(u.hash||''))}catch(e){return false}}
 var oldSweep=A.sweepDom;
-function elementVideoId(e){if(!e)return null;function from(n){if(!n)return null;var a=[];if(n.getAttribute){a.push(n.getAttribute('data-video-id'),n.getAttribute('video-id'),n.getAttribute('data-videoid'),n.getAttribute('href'))}if(typeof n.href=='string')a.push(n.href);for(var i=0;i<a.length;i++){var q=a[i];if(typeof q!='string'||!q)continue;if(/^[\w-]{6,}$/.test(q)&&q.indexOf('/')<0)return q;try{var u=new URL(q,g.location&&g.location.href||'https://www.youtube.com/'),v=u.searchParams.get('v'),m=/\/watch\/([\w-]+)/.exec(u.pathname);if(v)return v;if(m)return m[1]}catch(x){}}return null}var v=from(e);if(v)return v;if(e.querySelectorAll){try{var a=e.querySelectorAll('a[href], [data-video-id], [video-id], [data-videoid]')||[];for(var i=0;i<a.length;i++){v=from(a[i]);if(v)return v}}catch(x){}}return null}
+// Keep only the URL decoding result, never a link list, element verdict,
+// membership decision or playlist grant. Markup is often recycled by the
+// TV. Re-read attributes every sweep, including explicit ID overrides, and
+// resolve relative links against today's route, even on the same DOM node.
+var decodedLink=typeof WeakMap==='function'?new WeakMap:null;
+function elementVideoId(e){
+  if(!e)return null;
+  function from(n){
+    if(!n)return null;
+    var a=[];
+    if(n.getAttribute)a.push(n.getAttribute('data-video-id'),n.getAttribute('video-id'),
+                              n.getAttribute('data-videoid'),n.getAttribute('href'));
+    if(typeof n.href=='string')a.push(n.href);
+    for(var i=0;i<a.length;i++){
+      var q=a[i];
+      if(typeof q!='string'||!q)continue;
+      if(/^[\w-]{6,}$/.test(q)&&q.indexOf('/')<0)return q;
+      try{
+        var base=g.location&&g.location.href||'https://www.youtube.com/';
+        var cached=decodedLink&&decodedLink.get(n);
+        if(cached&&q===cached.url&&base===cached.base)return cached.video;
+        var u=new URL(q,base),v=u.searchParams.get('v'),m=/\/watch\/([\w-]+)/.exec(u.pathname);
+        v=v||(m&&m[1]);
+        if(v){
+          if(decodedLink&&typeof n==='object'&&typeof base==='string')
+            decodedLink.set(n,{url:q,base:base,video:v});
+          return v;
+        }
+      }catch(x){}
+    }
+    return null;
+  }
+  var v=from(e);
+  if(v)return v;
+  if(e.querySelectorAll){
+    try{
+      var a=e.querySelectorAll('a[href], [data-video-id], [video-id], [data-videoid]')||[];
+      for(var i=0;i<a.length;i++){v=from(a[i]);if(v)return v}
+    }catch(x){}
+  }
+  return null;
+}
 g.__ttElementVideoId=elementVideoId;
 // A playlist action can be a button nested in a tile with no video endpoint.
 // Keep that action, but never exempt a video-bearing tile based on its label.
@@ -1635,8 +1676,8 @@ function playlistShuffleControl(e){
   return !!e.querySelector('button[aria-label="Shuffle"],[role="button"][aria-label="Shuffle"]');
 }
 g.__ttPlaylistShuffleControl=playlistShuffleControl;
-function enhancedSweep(){var n=oldSweep?oldSweep():0,d=g.document,seen=[];if(!d||!d.querySelectorAll)return n;function drop(e,force){if(!e||seen.indexOf(e)>=0)return;seen.push(e);if(e.getAttribute&&e.getAttribute('role')==='button')return;var v=elementVideoId(e);if(!force&&v){if(A.allowed(v))return;rm(e);n++;S.stripped++;return}if(!force&&playlistShuffleControl(e))return;var t=e.innerText||e.textContent||'',stay=A.tileShouldStay?A.tileShouldStay(t,S.allowedNames):false;if(S.loggedIn!==false&&!force&&stay)return;rm(e);n++;S.stripped++}var sels=['ytlr-watch-next-renderer','ytlr-end-screen-video-renderer','ytlr-compact-video-renderer','ytlr-autoplay-renderer'];if(featureEnabled('adblock'))sels=sels.concat(['ytlr-promoted-video-renderer','ytlr-ad-slot-renderer']);sels.forEach(function(s){var a=[];try{a=d.querySelectorAll(s)||[]}catch(e){}for(var i=0;i<a.length;i++)drop(a[i],/promoted|ad-slot/.test(s))});return n}
-function installRouteObserver(){var h=g.history,d=g.document;if(S.routeObserver==='on'&&S.routeHistory===h)return'on';S.routeHistory=h||null;if(h)['pushState','replaceState'].forEach(function(k){var f=h[k];if(typeof f!=='function'||f.__ttRoute)return;var q=function(){var r=f.apply(this,arguments);onRouteChanged();return r};q.__ttRoute=1;h[k]=q});if(g.addEventListener){g.addEventListener('popstate',onRouteChanged);g.addEventListener('hashchange',onRouteChanged)}if(g.MutationObserver&&d&&(d.body||d.documentElement)){S.routeMutationObserver=new g.MutationObserver(function(){if(isWatchRoute())enhancedSweep()});S.routeMutationObserver.observe(d.body||d.documentElement,{childList:true,subtree:true})}S.routeObserver='on';onRouteChanged();return'on'}
+function enhancedSweep(){var n=oldSweep?oldSweep():0,d=g.document,seen=new Set;if(!d||!d.querySelectorAll)return n;function drop(e,force){if(!e||seen.has(e))return;seen.add(e);if(e.getAttribute&&e.getAttribute('role')==='button')return;var v=elementVideoId(e);if(!force&&v){if(A.allowed(v))return;rm(e);n++;S.stripped++;return}if(!force&&playlistShuffleControl(e))return;var t=e.innerText||e.textContent||'',stay=A.tileShouldStay?A.tileShouldStay(t,S.allowedNames):false;if(S.loggedIn!==false&&!force&&stay)return;rm(e);n++;S.stripped++}var sels=['ytlr-watch-next-renderer','ytlr-end-screen-video-renderer','ytlr-compact-video-renderer','ytlr-autoplay-renderer'];if(featureEnabled('adblock'))sels=sels.concat(['ytlr-promoted-video-renderer','ytlr-ad-slot-renderer']);sels.forEach(function(s){var a=[];try{a=d.querySelectorAll(s)||[]}catch(e){}for(var i=0;i<a.length;i++)drop(a[i],/promoted|ad-slot/.test(s))});return n}
+function installRouteObserver(){var h=g.history,d=g.document;if(S.routeObserver==='on'&&S.routeHistory===h)return'on';S.routeHistory=h||null;if(h)['pushState','replaceState'].forEach(function(k){var f=h[k];if(typeof f!=='function'||f.__ttRoute)return;var q=function(){var r=f.apply(this,arguments);onRouteChanged();return r};q.__ttRoute=1;h[k]=q});if(g.addEventListener){g.addEventListener('popstate',onRouteChanged);g.addEventListener('hashchange',onRouteChanged)}if(g.MutationObserver&&d&&(d.body||d.documentElement)){S.routeMutationObserver=new g.MutationObserver(function(){if(isWatchRoute())enhancedSweep()});try{S.routeMutationObserver.observe(d.body||d.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['href','data-video-id','video-id','data-videoid']})}catch(e){S.routeMutationObserver.observe(d.body||d.documentElement,{childList:true,subtree:true})}}S.routeObserver='on';onRouteChanged();return'on'}
 function sponsorBlockUrl(v){var cats=Object.keys(S.sponsorCategories).filter(function(k){return S.sponsorCategories[k]==='on'});return'https://sponsor.ajay.app/api/skipSegments?videoID='+encodeURIComponent(v)+'&categories='+encodeURIComponent(JSON.stringify(cats))}
 function parseSponsorSegments(x,cats){cats=cats||S.sponsorCategories;if(x&&Array.isArray(x.segments))x=x.segments;if(Array.isArray(x)&&x[0]&&x[0].videoID&&Array.isArray(x[0].segments))x=x[0].segments;if(!Array.isArray(x))return[];return x.filter(function(q){var a=q&&q.segment;return Array.isArray(a)&&typeof a[0]==='number'&&typeof a[1]==='number'&&a[1]>a[0]&&(!q.actionType||q.actionType==='skip')&&cats[q.category]==='on'}).map(function(q){return{start:q.segment[0],end:q.segment[1],category:q.category,UUID:q.UUID||null}}).sort(function(a,b){return a.start-b.start})}
 async function fetchSponsor(v){if(!featureEnabled('sponsorblock')||!v)return[];if(S.sponsorCache.has(v))return S.sponsorCache.get(v);var f=S.fetch0||g.fetch;if(!f)return[];try{var r=await f(sponsorBlockUrl(v));if(!r.ok)return[];var a=parseSponsorSegments(await r.json());S.sponsorCache.set(v,a);S.sponsorSegments.set(v,a);return a}catch(e){return[]}}

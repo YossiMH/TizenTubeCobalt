@@ -178,8 +178,10 @@ void (async () => {
     resetFilterState();
     mod.installRouteObserver();
     assert.strictEqual(observers.length, 1, 'exactly one DOM observer may be installed');
-    assert.deepStrictEqual(observers[0].options, { childList: true, subtree: true },
-      'the DOM observer must cover dynamically inserted suggestions');
+    assert.deepStrictEqual(observers[0].options, {
+      childList: true, subtree: true, attributes: true,
+      attributeFilter: ['href', 'data-video-id', 'video-id', 'data-videoid']
+    }, 'cover inserted suggestions and existing TV slots changing video, not animation styles');
 
     const suggested = new TestNode('ytlr-watch-next-renderer', 'Automatic Next Video');
     suggested.attach(root);
