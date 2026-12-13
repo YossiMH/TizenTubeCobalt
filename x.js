@@ -1,6 +1,6 @@
 (function(g,f){var a=f(g||{});if(typeof module!='undefined'&&module.exports)module.exports=a;if(g&&g.document&&g.location)a.install()})(typeof window!='undefined'?window:globalThis,function(w){'use strict';
 if(w.__ttAllowedOnly)return w.__ttAllowedOnly;
-var PLAYER_BUILD='tv-router-8496b039';
+var PLAYER_BUILD='tv-router-8496b039-shuffle2';
 var S={liked:new Set,subs:new Set,playlist:new Set,savedPlaylists:new Set,savedPlaylistContinuations:new Set,savedLibraryContinuations:new Set,likedContinuations:new Set,pendingSavedPlaylists:new Set,playlistMembers:new Map,playlistTokenOwners:new Map,completePlaylists:new Set,playlistFingerprints:new Map,playlistChecked:new Map,likesJob:null,likesPollAt:0,likesChecked:0,shuffleControls:new Set,shuffleQueue:null,shuffleLoading:null,likedHead:null,likedComplete:false,librarySync:null,librarySyncAfter:0,music:new Set,purchased:new Set,accountVideos:new Set,v2c:new Map,ctx:null,key:null,hdr:{},ready:false,p:null,fetch0:null,installed:false,errors:[],retries:0,loggedIn:null,lastLoggedIn:null,stripped:0,booting:false,mediaGate:'pending',statusEl:null,statusWatcher:null,xhrArmed:false,arm:null,armFail:0,allowedNames:new Set,morningProgress:null,morningPlaying:null};
 var R={busy:false,pending:null,hash:null,installed:false};
 var REASON='Only videos you liked or videos from channels you subscribe to are available.';
@@ -172,7 +172,7 @@ function cont(x){var a=[];function add(c){if(typeof c=='string'&&c&&a.indexOf(c)
 function json(s){try{return typeof s=='string'&&s?JSON.parse(s):null}catch(e){return null}}
 function authed(){try{return Object.keys(S.hdr).some(function(k){return k.toLowerCase()=='authorization'&&!!S.hdr[k]})||(S.ctx&&S.ctx.user&&(S.ctx.user.onBehalfOfUser||S.ctx.user.delegatedThirdPartyIdentity||S.ctx.user.authenticatedUser))}catch(e){return false}}
 function resetAccountLists(){
-  pollWork={likes:0,saved:0,boot:0};
+  pollWork={likes:0,saved:0,boot:0,shuffle:0};
   S.ready=false;S.booting=false;
   S.p=null;
   S.liked.clear();
@@ -278,15 +278,17 @@ function shuffleOrder(values,random){
   for(var i=a.length-1;i>0;i--){var j=Math.floor(rng()*(i+1));var v=a[i];a[i]=a[j];a[j]=v}
   return a;
 }
-async function shuffleCandidates(id,context){
+async function shuffleCandidates(id,ticket){
+  function current(){return S.shuffleLoading===ticket&&libraryAccountCurrent(ticket.context)&&playlistRouteId()===id}
   var cached=S.playlistMembers.get(id);
   if(cached&&S.completePlaylists.has(id))return Array.from(cached).filter(function(v){return ok(v)});
   // A public playlist is read only for ordering; it cannot grant permission.
   var candidates=new Set,q=[{browseId:id}],seen=new Set,n=0;
   while(q.length&&n<SAVED_PLAYLIST_PAGE_LIMIT){
-    if(!libraryAccountCurrent(context)||playlistRouteId()!==id)throw Error('playlist changed');
-    var x=await post('browse',q.shift());
-    if(!libraryAccountCurrent(context)||playlistRouteId()!==id||!trusted(x))throw Error('playlist unavailable');
+    if(!current())return [];
+    var x=await libraryPost('browse',q.shift(),null,'shuffle');
+    if(!current())return [];
+    if(!trusted(x))throw Error('playlist unavailable');
     if(n===0&&!playlistResponseMatches(playlistColumns(x),id))throw Error('playlist identity changed');
     playlistItems(x,candidates);n++;
     cont(x).forEach(function(c){if(!seen.has(c)){seen.add(c);q.push({continuation:c})}});
@@ -348,10 +350,12 @@ function playNextShuffled(){
   S.shuffleQueue=null;return false;
 }
 async function startPlaylistShuffle(id){
-  if(S.shuffleLoading||!S.shuffleControls.has(id)||playlistRouteId()!==id||!S.ready||S.loggedIn!==true||morningStartupLeaseLive()||schoolBannerLeaseLive())return false;
-  var ticket={context:S.ctx};S.shuffleLoading=ticket;
+  // Ignore repeat presses on this page, but never make a different playlist
+  // wait for an old browser response. A superseded ticket cannot dispatch.
+  if((S.shuffleLoading&&S.shuffleLoading.id===id)||!S.shuffleControls.has(id)||playlistRouteId()!==id||!S.ready||S.loggedIn!==true||morningStartupLeaseLive()||schoolBannerLeaseLive())return false;
+  var ticket={id:id,context:S.ctx};S.shuffleLoading=ticket;
   try{
-    var ids=await shuffleCandidates(id,ticket.context);
+    var ids=await shuffleCandidates(id,ticket);
     if(S.shuffleLoading!==ticket||!libraryAccountCurrent(ticket.context)||playlistRouteId()!==id||!ids.length)return false;
     S.shuffleQueue={context:ticket.context,current:null,ids:shuffleOrder(ids)};
     return playNextShuffled();
@@ -368,6 +372,7 @@ function installShuffleControls(){
     if(playNextShuffled())e.stopImmediatePropagation();
   },true);
   if(w.addEventListener)w.addEventListener('hashchange',function(){
+    if(S.shuffleLoading&&playlistRouteId()!==S.shuffleLoading.id)S.shuffleLoading=null;
     if(S.shuffleQueue&&routeVideoId()!==S.shuffleQueue.current)S.shuffleQueue=null;
   });
   d.addEventListener('visibilitychange',function(){if(d.hidden){S.shuffleQueue=null;S.shuffleLoading=null}});
@@ -1037,12 +1042,13 @@ function watchMorningLifecycle(){
 // parallel playlist reads avoid issuing a request for every saved list at once.
 var ACCOUNT_LIBRARY_SYNC_MS=30000,SAVED_PLAYLIST_CONCURRENCY=3,SAVED_PLAYLIST_PAGE_LIMIT=120;
 var LIBRARY_RECHECK_MS=180000;
-var pollWork={likes:0,saved:0,boot:0};
-// Limit account reads (including startup), never user-initiated playback. Apply the deadline to JSON too.
+var pollWork={likes:0,saved:0,boot:0,shuffle:0};
+// Limit account and playlist reads, never playback. Apply the deadline to JSON too.
+// A stopped Shuffle scan must not consume a slot for new phone likes or saved lists.
 // Older TV runtimes may not cancel fetches. Allow one replacement wave,
 // and retain unsettled reads against that account's budget until they settle.
 async function libraryPost(ep,b,base,lane){
-  var owner=pollWork,limit=lane==='likes'?2:lane==='boot'?4:2*SAVED_PLAYLIST_CONCURRENCY;
+  var owner=pollWork,limit=(lane==='likes'||lane==='shuffle')?2:lane==='boot'?4:2*SAVED_PLAYLIST_CONCURRENCY;
   if(owner[lane]>=limit)throw Error('account refresh busy');
   var controller=typeof w.AbortController==='function'?new w.AbortController():null,timer;
   owner[lane]++;
