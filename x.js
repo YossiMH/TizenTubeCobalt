@@ -6,7 +6,7 @@ var REASON='Only videos you liked or videos from channels you subscribe to are a
 function statusText(){if(S.booting)return'Restricted YouTube - Loading your liked videos and subscriptions...';if(S.loggedIn===true&&(S.errors.length||!S.ready))return'Restricted YouTube - Protecting you: list unavailable, retrying';if(S.ready&&S.loggedIn===true)return'Restricted YouTube - Ready: '+S.liked.size+' liked, '+S.subs.size+' subscribed';if(S.loggedIn===false&&S.ready)return'Restricted YouTube - Signed out: all videos blocked';if(!S.ready)return'Restricted YouTube - Protecting you: list unavailable, retrying';return'Restricted YouTube - Starting...'}
 function addPageStyle(d,id,css){if(!d||!d.createElement)return null;try{if(d.getElementById){var old=d.getElementById(id);if(old)return old}}catch(e){}var st=d.createElement('style');st.id=id;if(st.setAttribute)st.setAttribute('id',id);try{var q=d.querySelector&&d.querySelector('style[nonce],script[nonce]'),n=q&&(q.nonce||(q.getAttribute&&q.getAttribute('nonce')));if(n&&st.setAttribute)st.setAttribute('nonce',n)}catch(e){}st.textContent=css;var r=d.head||d.body||d.documentElement;if(r&&r.appendChild)try{r.appendChild(st)}catch(e){}return st}
 function renderStatus(){var t=statusText(),d=w.document;if(!d||!d.createElement)return t;var e=S.statusEl;if(!e){addPageStyle(d,'tt-allowed-only-style','#tt-allowed-only-status{position:fixed;top:12px;right:12px;z-index:2147483647;padding:8px 12px;border-radius:8px;background:rgba(0,0,0,.82);color:#fff;font:600 18px/1.25 Arial,sans-serif;pointer-events:none;max-width:52vw;white-space:normal;text-align:left;box-shadow:0 2px 8px rgba(0,0,0,.45)}');e=d.createElement('div');S.statusEl=e;e.id='tt-allowed-only-status';if(e.setAttribute){e.setAttribute('id','tt-allowed-only-status');e.setAttribute('role','status')}e.textContent=t;var r=d.body||d.documentElement;if(r&&e.parentNode!==r&&r.appendChild)try{r.appendChild(e)}catch(x){}}else if(e.textContent!==t)e.textContent=t;return t}
-function statusTick(){try{cfg();guard();if(!S.ready&&S.ctx)ensure();renderStatus();pumpMorningHistoryRefresh();pumpMorningStatus();pumpAccountLibrarySync()}catch(e){}}function watchStatus(){if(S.statusWatcher||typeof w.setInterval!='function')return;S.statusWatcher=w.setInterval(statusTick,1500)}
+function statusTick(){try{cfg();guard();if(!S.ready&&S.ctx)ensure();renderStatus();pumpMorningHistoryRefresh();pumpMorningStatus();pumpAccountLibrarySync();if(!shuffleResolver||shuffleResolver.resolveCommand!==shuffleWrapper)installShuffleResolver()}catch(e){}}function watchStatus(){if(S.statusWatcher||typeof w.setInterval!='function')return;S.statusWatcher=w.setInterval(statusTick,1500)}
 function obj(x){return x&&typeof x=='object'}
 function walk(x,fn,path){path=path||[];if(!obj(x))return;fn(x,path);if(Array.isArray(x)){for(var i=0;i<x.length;i++)walk(x[i],fn,path.concat(i))}else Object.keys(x).forEach(function(k){walk(x[k],fn,path.concat(k))})}
 function uc(x){return typeof x=='string'&&/^UC[\w-]+$/.test(x)?x:null}
@@ -163,9 +163,10 @@ function addPlaylistShuffleControl(x,b){
   if(!ids.length)return false;
   var buttons=Array.isArray(header.buttons)?header.buttons:(header.buttons=[]);
   if(buttons.some(function(v){var a=v&&v.buttonRenderer;return a&&(a.icon&&a.icon.iconType==='SHUFFLE'||a.text&&a.text.simpleText==='Shuffle')}))return false;
+  installShuffleResolver();
   buttons.push({buttonRenderer:{isDisabled:false,text:{simpleText:'Shuffle'},icon:{iconType:'SHUFFLE'},
     accessibilityData:{accessibilityData:{label:'Shuffle'}},
-    navigationEndpoint:{watchEndpoint:{videoId:ids[0]}}}});
+    navigationEndpoint:{signalAction:{customAction:{action:'TT_APPROVED_SHUFFLE'}}}}});
   S.shuffleControls.add(id);return true;
 }
 function shuffleOrder(values,random){
@@ -189,12 +190,42 @@ async function shuffleCandidates(id,context){
   if(q.length)throw Error('playlist too large for complete shuffle');
   return Array.from(candidates).filter(function(v){return ok(v)});
 }
+// Use the TV's native command dispatcher. A DOM click handler cannot reliably
+// precede the native button handler, and changing the hash alone does not navigate.
+var shuffleResolver=null,shuffleWrapper=null;
+function installShuffleResolver(){
+  if(shuffleResolver&&shuffleResolver.resolveCommand===shuffleWrapper)return true;
+  try{
+    var registry=w._yttv,instances=[];
+    if(!registry)return false;
+    Object.keys(registry).forEach(function(k){
+      var r=registry[k]&&registry[k].instance;
+      if(r&&typeof r.resolveCommand==='function'&&instances.indexOf(r)<0)instances.push(r);
+    });
+    if(instances.length!==1)return false;
+    var r=instances[0],original=r.resolveCommand;
+    var wrapped=function(command,arg){
+      var custom=command&&command.signalAction&&command.signalAction.customAction;
+      if(custom&&custom.action==='TT_APPROVED_SHUFFLE'){
+        var id=playlistRouteId();
+        if(id&&S.shuffleControls.has(id))startPlaylistShuffle(id);
+        return true;
+      }
+      return original.apply(this,arguments);
+    };
+    r.resolveCommand=wrapped;
+    if(r.resolveCommand!==wrapped)return false;
+    shuffleResolver=r;shuffleWrapper=wrapped;return true;
+  }catch(e){return false}
+}
 function playNextShuffled(){
   var q=S.shuffleQueue;
   if(!q||!libraryAccountCurrent(q.context)||morningStartupLeaseLive()||schoolBannerLeaseLive()){S.shuffleQueue=null;return false}
+  if(!installShuffleResolver()){S.shuffleQueue=null;return false}
   while(q.ids.length){
     var v=q.ids.shift();if(!/^[\w-]{11}$/.test(v)||!ok(v))continue;
-    q.current=v;w.location.hash='#/watch?v='+encodeURIComponent(v);return true;
+    q.current=v;
+    try{shuffleResolver.resolveCommand({watchEndpoint:{videoId:v}});return true}catch(e){S.shuffleQueue=null;return false}
   }
   S.shuffleQueue=null;return false;
 }
@@ -212,15 +243,7 @@ async function startPlaylistShuffle(id){
 function installShuffleControls(){
   var d=w.document;if(!d||!d.addEventListener||S.shuffleEvents)return;
   S.shuffleEvents=true;
-  function activate(e){
-    if(e.type==='keydown'&&e.key!=='Enter'&&e.keyCode!==13)return;
-    var node=e.type==='keydown'?d.activeElement:e.target;
-    var button=node&&node.closest&&node.closest('yt-button-container[aria-label="Shuffle"],button[aria-label="Shuffle"],[role="button"][aria-label="Shuffle"]');
-    var id=playlistRouteId();
-    if(!button||!button.closest('ytlr-entity-metadata-renderer')||!id||!S.shuffleControls.has(id))return;
-    e.preventDefault();e.stopImmediatePropagation();startPlaylistShuffle(id);
-  }
-  d.addEventListener('keydown',activate,true);d.addEventListener('click',activate,true);
+  installShuffleResolver();
   d.addEventListener('ended',function(e){
     var q=S.shuffleQueue,m=e.target;
     if(!q||routeVideoId()!==q.current||!m||m.ended!==true||String(m.tagName).toUpperCase()!=='VIDEO')return;
@@ -1224,7 +1247,7 @@ function installMediaGuard(){try{
   }
 }catch(e){}}
 function guard(){if(!S.installed)return;try{if(typeof w.XMLHttpRequest=='function'){var q=w.XMLHttpRequest.prototype;if(q&&!q.__ttWrap){delete q.__ao;try{installXhr()}catch(e){S.armFail++}}else if(!S.xhrArmed&&S.arm){S.arm()}}if(typeof w.fetch=='function'&&(!w.fetch.__tt||!S.fetch0)){installFetch()}if(w.HTMLMediaElement)installMediaGuard()}catch(e){}}function install(){if(S.installed)return;S.installed=true;bridge();installFetch();installXhr();installMediaGuard();installRouteGate();installShuffleControls();cfg();renderStatus();watchStatus();watchMorningLifecycle();guard();if(typeof console!='undefined'&&console.log)console.log('[allowed-only] filter active');if(S.ctx)ensure()}
-w.__ttAllowedOnly={install:install,state:S,allowed:ok,configure:cfg,filterTree:filter,blockPlayerResponse:player,collectLikedVideoIds:liked,collectAllChannelIds:channels,collectGuideSubscriptionIds:guide,responseChannelId:responseChannelId,rememberChannelPageVideos:rememberChannelPageVideos,collectPlaylistIds:collectPlaylistIds,collectPlaylistVideoIds:collectPlaylistVideoIds,playlistItems:playlistItems,addPlaylistShuffleControl:addPlaylistShuffleControl,shuffleOrder:shuffleOrder,startPlaylistShuffle:startPlaylistShuffle,learnAccountPlaylistResponse:learnAccountPlaylistResponse,processApiPayload:payload,collectMusicLibraryVideoIds:collectMusicLibraryVideoIds,collectMusicCollectionVideoIds:collectMusicCollectionVideoIds,collectMusicCollectionBrowseIds:collectMusicCollectionBrowseIds,collectPurchasedVideoIds:collectPurchasedVideoIds,accountLibraries:accountLibraries,refreshRecentAccountLibrary:refreshRecentAccountLibrary,startBackgroundEnrichment:startBackgroundEnrichment,continuationTokens:cont,firstVideoId:vid,firstChannelId:authcid,discoverChannelId:cid,videoOwnerChannelId:vcid,addPageStyle:addPageStyle,BLOCK_REASON:REASON,statusText:statusText,renderStatus:renderStatus,statusTick:statusTick,guard:guard,routeVideoId:routeVideoId,mediaDecision:mediaDecision,installMediaGuard:installMediaGuard,verifyDirectVideo:verifyDirectVideo,gateDirectRoute:gateDirectRoute,installRouteGate:installRouteGate,retryDelaySchedule:retryDelaySchedule,bootWithRetry:bootWithRetry,filtapi:filtapi,collectChannelNames:collectChannelNames,tileShouldStay:tileShouldStay,sweepDom:sweepDom,collectMorningProgress:collectMorningProgress,validMorningHistory:validMorningHistory,publishMorningProgress:publishMorningProgress,morningStatusPayload:morningStatusPayload,morningProgressFresh:morningProgressFresh,refreshMorningProgressOnFocus:refreshMorningProgressOnFocus,requestMorningProgress:requestMorningProgress,morningHistoryForRun:morningHistoryForRun,writeMorningProgress:writeMorningProgress,writeMorningPlaying:writeMorningPlaying,publishMorningPlaying:publishMorningPlaying,setSchoolBannerLease:setSchoolBannerLease,setMorningStartupLease:setMorningStartupLease};return w.__ttAllowedOnly;
+w.__ttAllowedOnly={install:install,state:S,allowed:ok,configure:cfg,filterTree:filter,blockPlayerResponse:player,collectLikedVideoIds:liked,collectAllChannelIds:channels,collectGuideSubscriptionIds:guide,responseChannelId:responseChannelId,rememberChannelPageVideos:rememberChannelPageVideos,collectPlaylistIds:collectPlaylistIds,collectPlaylistVideoIds:collectPlaylistVideoIds,playlistItems:playlistItems,addPlaylistShuffleControl:addPlaylistShuffleControl,shuffleOrder:shuffleOrder,startPlaylistShuffle:startPlaylistShuffle,installShuffleResolver:installShuffleResolver,playNextShuffled:playNextShuffled,learnAccountPlaylistResponse:learnAccountPlaylistResponse,processApiPayload:payload,collectMusicLibraryVideoIds:collectMusicLibraryVideoIds,collectMusicCollectionVideoIds:collectMusicCollectionVideoIds,collectMusicCollectionBrowseIds:collectMusicCollectionBrowseIds,collectPurchasedVideoIds:collectPurchasedVideoIds,accountLibraries:accountLibraries,refreshRecentAccountLibrary:refreshRecentAccountLibrary,startBackgroundEnrichment:startBackgroundEnrichment,continuationTokens:cont,firstVideoId:vid,firstChannelId:authcid,discoverChannelId:cid,videoOwnerChannelId:vcid,addPageStyle:addPageStyle,BLOCK_REASON:REASON,statusText:statusText,renderStatus:renderStatus,statusTick:statusTick,guard:guard,routeVideoId:routeVideoId,mediaDecision:mediaDecision,installMediaGuard:installMediaGuard,verifyDirectVideo:verifyDirectVideo,gateDirectRoute:gateDirectRoute,installRouteGate:installRouteGate,retryDelaySchedule:retryDelaySchedule,bootWithRetry:bootWithRetry,filtapi:filtapi,collectChannelNames:collectChannelNames,tileShouldStay:tileShouldStay,sweepDom:sweepDom,collectMorningProgress:collectMorningProgress,validMorningHistory:validMorningHistory,publishMorningProgress:publishMorningProgress,morningStatusPayload:morningStatusPayload,morningProgressFresh:morningProgressFresh,refreshMorningProgressOnFocus:refreshMorningProgressOnFocus,requestMorningProgress:requestMorningProgress,morningHistoryForRun:morningHistoryForRun,writeMorningProgress:writeMorningProgress,writeMorningPlaying:writeMorningPlaying,publishMorningPlaying:publishMorningPlaying,setSchoolBannerLease:setSchoolBannerLease,setMorningStartupLease:setMorningStartupLease};return w.__ttAllowedOnly;
 });
 
 ;(function(g){

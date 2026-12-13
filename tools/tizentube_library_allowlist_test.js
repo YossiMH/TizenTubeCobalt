@@ -447,9 +447,47 @@ const tests = {
     assert.strictEqual(mod.addPlaylistShuffleControl(p,{browseId:'VLPLcaptured-owned'}),true);
     const buttons=columns.leftColumn.entityMetadataRenderer.buttons;
     assert.strictEqual(buttons[1].buttonRenderer.text.simpleText,'Shuffle');
-    assert.strictEqual(buttons[1].buttonRenderer.navigationEndpoint.watchEndpoint.videoId,'abcdefghijk');
+    assert.deepStrictEqual(buttons[1].buttonRenderer.navigationEndpoint,{signalAction:{customAction:{action:'TT_APPROVED_SHUFFLE'}}});
     assert.strictEqual(mod.addPlaylistShuffleControl(p,{browseId:'VLPLcaptured-owned'}),false);
     assert.deepStrictEqual(mod.shuffleOrder(['a','b','a','c'],()=>0),['b','c','a']);
+  },
+  'shuffle-native-dispatch-and-recheck': async () => {
+    reset();
+    const oldLocation=globalThis.location,oldRegistry=globalThis._yttv,oldContext=mod.state.ctx;
+    const id='VLPLcaptured-owned',a='abcdefghijk',b='lmnopqrstuv',blocked='zzzzzzzzzzz';
+    const calls=[];
+    const resolver={resolveCommand(cmd){calls.push(cmd);return 'native';}};
+    try {
+      globalThis.location={href:'https://www.youtube.com/tv#/browse?c='+id,hash:'#/browse?c='+id};
+      globalThis._yttv={one:{instance:resolver},alias:{instance:resolver}};
+      mod.state.ctx={client:{clientName:'TVHTML5'}};
+      mod.state.liked.add(a);mod.state.liked.add(b);
+      mod.state.playlistMembers.set(id,new Set([a,b,blocked]));
+      mod.state.completePlaylists.add(id);mod.state.shuffleControls.add(id);
+      assert.strictEqual(mod.installShuffleResolver(),true);
+      const wrapped=resolver.resolveCommand;
+      assert.strictEqual(mod.installShuffleResolver(),true);
+      assert.strictEqual(resolver.resolveCommand,wrapped);
+      assert.strictEqual(resolver.resolveCommand({browseEndpoint:{browseId:'other'}}),'native');
+      assert.strictEqual(resolver.resolveCommand({signalAction:{customAction:{action:'TT_APPROVED_SHUFFLE'}}}),true);
+      await Promise.resolve();await Promise.resolve();
+      assert.strictEqual(calls.length,2);
+      const first=calls[1].watchEndpoint.videoId;
+      assert.ok(first===a||first===b);
+      assert.strictEqual(mod.state.shuffleQueue.current,first);
+      assert.strictEqual(mod.state.shuffleQueue.ids.length,1);
+      const remaining=mod.state.shuffleQueue.ids[0];
+      mod.state.liked.delete(remaining);
+      assert.strictEqual(mod.playNextShuffled(),false);
+      assert.strictEqual(calls.length,2,'revoked queued video must not dispatch');
+      globalThis.location.hash='#/watch?v='+first;
+      assert.strictEqual(resolver.resolveCommand({signalAction:{customAction:{action:'TT_APPROVED_SHUFFLE'}}}),true);
+      await Promise.resolve();
+      assert.strictEqual(calls.length,2,'command outside the playlist must not play');
+    } finally {
+      globalThis.location=oldLocation;globalThis._yttv=oldRegistry;
+      mod.state.ctx=oldContext;mod.state.shuffleQueue=null;mod.state.shuffleLoading=null;
+    }
   },
   'playlist-membership': () => {
     reset();
