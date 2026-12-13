@@ -28,7 +28,7 @@ function vcid(x){if(!obj(x))return null;var t=x.tileRenderer||x,d=t.videoDetails
 function authcid(x){return vid(x)?vcid(x):(tcid(x)||vcid(x))}
 function tvid(x){var t=x&&x.tileRenderer;if(!t&&x&&x.contentType&&(x.onSelectCommand||typeof x.contentId==='string'))t=x;if(!t)return null;var e=t.onSelectCommand&&t.onSelectCommand.watchEndpoint&&t.onSelectCommand.watchEndpoint.videoId;if(typeof e=='string')return e;return t.contentType=='TILE_CONTENT_TYPE_VIDEO'&&typeof t.contentId=='string'?t.contentId:null}function vid(x){if(!obj(x))return null;var t=tvid(x);if(t)return t;return typeof x.videoId=='string'?x.videoId:x.videoDetails&&x.videoDetails.videoId||x.watchEndpoint&&x.watchEndpoint.videoId||x.navigationEndpoint&&x.navigationEndpoint.watchEndpoint&&x.navigationEndpoint.watchEndpoint.videoId||x.innertubeCommand&&x.innertubeCommand.watchEndpoint&&x.innertubeCommand.watchEndpoint.videoId||null}
 function vnode(x){return !!(obj(x)&&((x.tileRenderer&&(tvid(x)||tcid(x)))||(typeof x.videoId=='string'||x.videoDetails&&x.videoDetails.videoId||x.watchEndpoint&&x.watchEndpoint.videoId||x.navigationEndpoint&&x.navigationEndpoint.watchEndpoint&&x.navigationEndpoint.watchEndpoint.videoId)))}
-function ok(v,c){if(!v)return !!c&&S.subs.has(c);if(S.loggedIn===false||!S.ready)return false;if(S.liked.has(v)||S.playlist.has(v)||S.music.has(v)||S.purchased.has(v))return true;c=c||S.v2c.get(v);return !!c&&S.subs.has(c)}
+function ok(v,c){if(S.loggedIn===false||!S.ready)return false;if(!v)return !!c&&S.subs.has(c);if(S.liked.has(v)||S.playlist.has(v)||S.music.has(v)||S.purchased.has(v))return true;c=c||S.v2c.get(v);return !!c&&S.subs.has(c)}
 function emptyFilteredShelf(x){var sh=x&&x.shelfRenderer,c=sh&&sh.content;if(!obj(c))return false;var rs=[c.horizontalListRenderer,c.gridRenderer,c.expandedShelfContentsRenderer];for(var i=0;i<rs.length;i++){var r=rs[i];if(!obj(r))continue;var a=Array.isArray(r.items)?r.items:Array.isArray(r.contents)?r.contents:null;if(a&&a.length===0)return true}return false}
 // Resolve each video's owner once before filtering its descendants.
 function filter(x){
@@ -371,7 +371,7 @@ function installShuffleControls(){
 function headers(h){var o={};try{var H=new w.Headers(h);H.forEach(function(v,k){o[k]=v});return o}catch(e){}if(obj(h))Object.keys(h).forEach(function(k){o[k]=h[k]});return o}
 async function capture(input,init){var u=url(input);if(!isapi(u))return null;cfg();S.key=S.key||u.searchParams.get('key');var h=headers(init&&init.headers||input&&input.headers);if(Object.keys(h).length)S.hdr=h;var t='';if(init&&typeof init.body=='string')t=init.body;else try{if(input&&input.clone)t=await input.clone().text()}catch(e){}var b=json(t);if(b&&b.context)observeRequestContext(b.context);ticketPage(b);return{u:u,b:b}}
 function apiurl(ep,base){var u=new URL('/youtubei/v1/'+ep,base||(w.location&&w.location.origin)||'https://www.youtube.com/');if(S.key)u.searchParams.set('key',S.key);return u.toString()}
-async function post(ep,b,base,signal){var account=S.ctx,h=Object.assign({},S.hdr);h['content-type']='application/json';delete h['content-length'];var f=S.fetch0||(typeof w.fetch=='function'?w.fetch.bind(w):null);var init={method:'POST',credentials:'include',headers:h,body:JSON.stringify(Object.assign({context:S.ctx},b||{}))};if(signal)init.signal=signal;var r=await f(apiurl(ep,base),init);if(!r.ok)throw Error(ep+' '+r.status);var body=await r.json();if(S.ctx!==account)throw Error('stale account response');return body}
+async function post(ep,b,base,signal){var account=S.ctx,h=Object.assign({},S.hdr);h['content-type']='application/json';delete h['content-length'];var f=S.fetch0||(typeof w.fetch=='function'?w.fetch.bind(w):null);var init={method:'POST',credentials:'include',headers:h,body:JSON.stringify(Object.assign({context:S.ctx},b||{}))};if(signal)init.signal=signal;var r=await f(apiurl(ep,base),init);if(!r.ok){var failure=Error(ep+' '+r.status);failure.httpStatus=r.status;throw failure;}var body=await r.json();if(S.ctx!==account)throw Error('stale account response');return body}
 async function pages(ep,b,collect,max,base,lane){var q=[b],seen=new Set,n=0;while(q.length&&n<(max||120)){var x=lane?await libraryPost(ep,q.shift(),base,lane):await post(ep,q.shift(),base);collect(x);n++;cont(x).forEach(function(c){if(!seen.has(c)){seen.add(c);q.push({continuation:c})}})}return n}
 async function optionalPages(ep,b,collect,max,base,lane){try{return await pages(ep,b,collect,max,base,lane)}catch(e){return 0}}
 // Morning eligibility comes only from a fresh, authenticated, complete playlist response.
@@ -1224,7 +1224,16 @@ async function boot(env,context){
     if(r.status!=='fulfilled'||!trusted(r.value))
       errors.push((i?'subscriptions ':'liked ')+(r.reason||'invalid response'));
   });
-  if(errors.length)throw Error('allowlist partial: '+errors.join(', '));
+  if(errors.length){
+    var failure=Error('allowlist partial: '+errors.join(', '));
+    // An old 401 and a later timeout, or 'position 403' in a parser
+    // error, are not sign-out evidence. Require both current endpoints
+    // to explicitly refuse this login before treating the TV as guest.
+    failure.guest=results.every(function(r){
+      return r.status==='rejected'&&r.reason&&(r.reason.httpStatus===401||r.reason.httpStatus===403);
+    });
+    throw failure;
+  }
   liked(results[0].value);channels(results[1].value);
   S.loggedIn=true;S.ready=true;startBackgroundEnrichment(env);return S;
 }
@@ -1249,7 +1258,7 @@ async function bootWithRetry(env){
     }catch(e){
       if(!current())return{ok:false,attempts:i+1,superseded:true};
       S.retries++;last=e;S.errors.push('boot attempt '+(i+1)+': '+e);
-      if(/\b(?:401|403)\b/.test(String(e))){S.loggedIn=false;authFailure=true}
+      authFailure=!!e&&e.guest===true;
       if(i<sched.length)await sleep(sched[i]);
     }
   }

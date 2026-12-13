@@ -168,8 +168,42 @@ async function partialBoot() {
   assert(!result.ok&&!result.guest&&!S.ready&&!S.subs.has('UCignored'),
     '200 error pages must not authorize a partial boot');
 }
+async function authHistory() {
+  for(const last of ['unavailable','timeout','fake','mixed','auth']){
+    let turn=0,unblock,result;
+    const wait=new Promise(r=>{unblock=r});
+    setup(async id=>{
+      if(id==='VLLL')turn++;
+      if(turn===1)return {ok:false,status:401};
+      if(last==='auth')return {ok:false,status:403};
+      if(last==='mixed')return {ok:false,status:id==='VLLL'?403:503};
+      if(id==='FEchannels')return response(channel('UCpartial'));
+      if(last==='timeout'){await wait;return response(page('discarded'));}
+      if(last==='fake')throw Error('bad JSON at position 403');
+      return {ok:false,status:503};
+    });
+    S.subs.clear();S.allowedNames.clear();S.errors.length=0;
+    try{
+      mod.bootWithRetry({maxAttempts:2,baseDelayMs:50}).then(r=>{result=r;});
+      await drain();elapse(50);await drain();elapse(12000);await drain();
+      assert(result&&!result.ok);
+      assert(!S.subs.has('UCpartial')&&!mod.allowed('not-approved'));
+      if(last==='auth'){
+        assert(result.guest&&S.ready&&!S.loggedIn,'persistent 401/403 must enforce empty guest state');
+      }else{
+        assert(!result.guest&&!S.ready,'do not latch earlier 401 after '+last);
+        S.fetch0=async(_,init)=>response(JSON.parse(init.body).browseId==='VLLL'?
+          page('recovered'):channel('UCfresh'));
+        const recovered=await mod.bootWithRetry({maxAttempts:1});
+        assert(recovered.ok&&S.ready&&mod.allowed('recovered')&&S.subs.has('UCfresh'));
+      }
+      unblock();await drain();
+      assert(!mod.allowed('discarded'));
+    }finally{unblock();await drain();timers.clear();}
+  }
+}
 async function run() {
-  for(const test of [unrelated, pool, ()=>hungBody(true), ()=>hungBody(false), capped, stalledBoot, rotatedBoot, partialBoot]){
+  for(const test of [unrelated, pool, ()=>hungBody(true), ()=>hungBody(false), capped, stalledBoot, rotatedBoot, partialBoot, authHistory]){
     timers.clear();
     try {await test();console.log('PASS',test.name||'hung body');}
     catch(e){console.error('FAIL',test.name,e.message);process.exitCode=1;}
