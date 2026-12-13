@@ -105,3 +105,22 @@ const other=add(2);
 other.children.unshift(new Elem('a',{href:'/help'}));
 assert.strictEqual(mod.elementVideoId(other),id(2),'unrelated first link does not mask a later video');
 console.log('watch observer revalidates links, membership, ad state and navigation without reparsing unchanged URLs');
+
+// Older embedded runtimes rejecting attributeFilter must retain the original
+// insertion observer instead of leaving watch pages unguarded.
+global.history={pushState(){}};
+let observed=[];
+global.MutationObserver=class{
+  constructor(f){observer=f}
+  observe(target,options) {
+    assert.strictEqual(target,root);observed.push(options);
+    if (options.attributeFilter) throw new TypeError('unsupported option');
+  }
+};
+assert.strictEqual(mod.installRouteObserver(),'on');
+assert.strictEqual(observed.length,2);
+assert.deepStrictEqual(observed[1],{childList:true,subtree:true});
+const legacy=add(330);
+assert(legacy.parentNode);
+observer([{type:'childList',target:root,addedNodes:[legacy],removedNodes:[]}]);
+assert(!legacy.parentNode,'legacy fallback still removes forbidden additions');
