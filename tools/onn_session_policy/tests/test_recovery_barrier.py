@@ -36,6 +36,9 @@ class RecoveryBarrierTests(unittest.IsolatedAsyncioTestCase):
     async def test_queued_phone_power_cancels_before_media_recover(self):
         await self._queued_phone_power_cancels(Recovery.PLAYBACK)
 
+    async def test_queued_parent_power_stops_before_first_startup_request(self):
+        await self._queued_phone_power_cancels("startup")
+
     async def _queued_phone_power_cancels(self, reason):
         with tempfile.TemporaryDirectory() as directory, LocalServer() as server:
             controller=Controller(Config(Path(directory),'/data/local/tmp/not-used'),
@@ -52,7 +55,22 @@ class RecoveryBarrierTests(unittest.IsolatedAsyncioTestCase):
                 'authentication':'clear','native_lease_status':'monitoring','foreground_package':None,
                 'session':{'id':'local-race','video_id':'abcdefghijk','phase':'active',
                            'expires_at_ms':wall_ms()+60000,'duration_seconds':None,'position_seconds':None}})
+            admin_calls=[]
+            if reason=="startup":
+                from test_morning_window import RUN, starting
+                from onn_session_policy.policy import startup_context_allowed
+                wall=wall_ms()
+                data=starting(wall)
+                data["startup_authentication"]={"state":"pending","run_id":RUN,
+                    "issued_wall_ms":wall,"expires_at_ms":wall+5000}
+                snapshot=parse_status(data)
+                async def unexpected_admin(command):
+                    admin_calls.append(command)
+                    raise AssertionError("parent veto arrived too late")
+                controller.android.admin=unexpected_admin
             controller.state=observer_proven(apply_status(controller.state,snapshot,now,0),now)
+            if reason=="startup":
+                self.assertTrue(startup_context_allowed(controller.state,now,wall,RUN))
             guard._reader=asyncio.create_task(guard._read(process))
             phone_loop=asyncio.create_task(controller._phone_loop())
             try:
@@ -62,10 +80,12 @@ class RecoveryBarrierTests(unittest.IsolatedAsyncioTestCase):
                     if guard._drain_capability.value=='supported':break
                     await asyncio.sleep(0.001)
                 self.assertEqual('supported',guard._drain_capability.value)
-                task=asyncio.create_task(controller._recover(reason))
+                task=asyncio.create_task(controller._recover_startup(RUN) if reason=="startup"
+                                         else controller._recover(reason))
                 controller.recovery_task=task
                 await asyncio.wait_for(asyncio.gather(task,return_exceptions=True),2)
                 self.assertEqual(Intent.POWER_STOP,controller.state.intent)
+                self.assertEqual([],admin_calls)
                 await asyncio.wait_for(controller.phone_outbox.join(),2)
                 self.assertTrue(any(e.get('type')=='phone_key' and e.get('linux_code')==116 for e in server.events))
                 # The unavailable adb executable would produce result=failed if

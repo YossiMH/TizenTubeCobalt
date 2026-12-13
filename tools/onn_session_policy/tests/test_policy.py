@@ -30,6 +30,49 @@ def live(phase="active"):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_cold_start_does_not_wait_out_a_handset_veto_or_replay_a_proof(self):
+        from onn_session_policy.policy import (
+            startup_context_allowed, PHONE_GRACE_MS,
+        )
+        # Re-read the actual grant and phone state for each eligibility check.
+        # Simulate a late/blocked dispatcher that spent the cold-wake slack.
+        started = NOW - 8010
+        issued = started + 3100
+        snapshot = parse_status({
+            "schema": 1, "rollout": "enabled", "authentication": "clear",
+            "session": {"phase": "inactive", "expires_at_ms": 0},
+            "school_banner": {
+                "phase": "starting", "run_id": "morning-1", "protection_ready": True,
+                "overlay_visible": False, "started_at_ms": started, "scheduled_admission": True,
+                "startup_deadline_ms": started + 300000, "fallback_at_ms": started + 360000,
+                "expires_at_ms": started + 600000,
+            },
+            "startup_authentication": {
+                "run_id": "morning-1", "state": "pending", "issued_wall_ms": issued,
+                "expires_at_ms": issued + 5000,
+            },
+        })
+        grant = snapshot.startup_authentication
+        s = observer_proven(apply_status(PolicyState(), snapshot, 1000, 0), 1000)
+        def may(state, now=NOW, generation="morning-1"):
+            return startup_context_allowed(state, 1001, now, generation)
+        self.assertTrue(may(s))
+        self.assertFalse(may(s, grant.expires_at_ms))
+        self.assertFalse(may(s, generation="another"))
+        self.assertFalse(may(failed_status(s)))
+        self.assertFalse(may(provenance_gap(s)))
+        for veto in (Intent.PENDING, Intent.POWER_STOP):
+            self.assertFalse(may(replace(s, intent=veto)))
+        # The grace timer alone already elapsed, and a new status may have
+        # retired an earlier acknowledged phone intent. The original timestamp
+        # must still veto a delayed dispatch created after the parent's input.
+        for stamp in (started, started + 1, issued, issued + 1):
+            late = replace(s, phone_key_wall_ms=stamp, phone_grace_until_ms=1000,
+                           phone_generation=1, posted_generation=1, phone_status_generation=1)
+            self.assertFalse(may(late))
+        self.assertTrue(may(replace(s, phone_key_wall_ms=issued - PHONE_GRACE_MS - 1)))
+        self.assertFalse(may(replace(s, posted_generation=0, phone_generation=1)))
+
     def test_guard_follows_only_live_unexpired_allowed_phases(self):
         for phase in ("active", "phone_paused"):
             self.assertTrue(guard_required(live(phase), 1001, NOW))

@@ -628,6 +628,12 @@ def startup_context_allowed(state, now_ms, wall_ms, run_id):
     return (automatic_recovery_allowed(state, now_ms, wall_ms, run_id) and grant is not None and grant.run_id == run_id
             and grant.state in (StartupGrantState.PENDING, StartupGrantState.CONSUMED)
             and grant.issued_wall_ms <= wall_ms + 1000 and wall_ms < grant.expires_at_ms
+            # A phone action during cold settling remains a veto for THIS
+            # grant even if the dispatcher stalled across the grace boundary.
+            # Neither a new session ID nor a late response buys more authority.
+            and state.intent == Intent.NONE
+            and (state.phone_key_wall_ms == 0
+                 or grant.issued_wall_ms > state.phone_key_wall_ms + PHONE_GRACE_MS)
             and snapshot.rollout == Rollout.ENABLED
             and snapshot.session.phase not in (Phase.ACTIVE, Phase.PHONE_PAUSED, Phase.SCHOOL_BANNER)
             and observer_fresh(state, now_ms) and state.fault_fence == FaultFence.CLEAR
