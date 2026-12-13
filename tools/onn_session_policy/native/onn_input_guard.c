@@ -28,6 +28,10 @@
 
 typedef enum { SLOT_EMPTY, SLOT_OPEN } SlotPhase;
 typedef enum { BRIDGE_ABSENT, BRIDGE_STARTING, BRIDGE_READY } BridgePhase;
+
+/* The Onn can register the volume device slowly while waking. Keep
+ * phone input monitoring active, but do not grab before BRIDGE_READY. */
+#define VOLUME_READY_TIMEOUT_MS 5000
 typedef enum { BRIDGE_IDENTITY_UNKNOWN, BRIDGE_IDENTITY_SYSFS } BridgeIdentity;
 typedef enum { RUN_CONTINUE, RUN_STOP } RunPhase;
 typedef enum { MODE_CONTROLLED, MODE_OBSERVE } RunMode;
@@ -74,6 +78,7 @@ typedef struct {
     unsigned topology_pending_count;
     TopologyNode topology_nodes[MAX_DEVICES];
     const char *input_directory;
+    int bridge_warm_attempted;
     int64_t bridge_created_ms;
     int64_t next_discovery_ms;
     int64_t end_ms;
@@ -711,6 +716,42 @@ static void drain_phone_inputs(Runtime *r, uint32_t nonce, uint32_t generation) 
          nonce, name, r->topology_generation);
 }
 
+static int start_volume_bridge(Runtime *r, int (*create_device)(void)) {
+    int fd = create_device();
+    if (fd < 0) return -1;
+    r->bridge_fd = fd;
+    r->bridge_phase = BRIDGE_STARTING;
+    capture_bridge_identity(r);
+    r->bridge_created_ms = clock_ms(CLOCK_BOOTTIME);
+    r->next_discovery_ms = 0;
+    return 0;
+}
+
+/* Android can publish a kernel input device several seconds before evdev is
+ * available to this process on a cold wake. Register the same volume-only
+ * output once during controlled observation, before it is needed. This is not
+ * an ARM command: no lease, key events or grabs, and no change to input proof.
+ * A failed warm-up leaves the ordinary, fail-closed ARM path available. */
+static void warm_volume_bridge(Runtime *r, int (*create_device)(void)) {
+    if (r->mode != MODE_CONTROLLED || r->phase != RUN_CONTINUE ||
+        r->bridge_warm_attempted || r->lease.phase != LEASE_DISARMED ||
+        r->bridge_phase != BRIDGE_ABSENT || r->bridge_fd >= 0 ||
+        !recovery_topology_ready(r)) return;
+    r->bridge_warm_attempted = 1;
+    (void)start_volume_bridge(r, create_device);
+}
+
+static void check_volume_deadline(Runtime *r, int64_t now) {
+    if (r->bridge_phase != BRIDGE_STARTING ||
+        now - r->bridge_created_ms <= VOLUME_READY_TIMEOUT_MS) return;
+    if (r->lease.phase == LEASE_DISARMED) {
+        bridge_destroy(r);
+        return;
+    }
+    emit(r, "{\"kind\":\"error\",\"operation\":\"volume_ready_timeout\"}");
+    r->phase = RUN_STOP; r->result = 34;
+}
+
 static void apply_command(Runtime *r, const char *command) {
     int64_t ttl, end;
     char extra;
@@ -755,16 +796,9 @@ static void apply_command(Runtime *r, const char *command) {
             emit(r, "{\"kind\":\"disarmed\",\"reason\":\"invalid_lease\"}");
             return;
         }
-        if (r->bridge_phase == BRIDGE_ABSENT) {
-            r->bridge_fd = bridge_create();
-            if (r->bridge_fd < 0) {
-                emit(r, "{\"kind\":\"error\",\"operation\":\"volume_create\",\"errno\":%d}", errno);
-                r->phase = RUN_STOP; r->result = 28; return;
-            }
-            r->bridge_phase = BRIDGE_STARTING;
-            capture_bridge_identity(r);
-            r->bridge_created_ms = clock_ms(CLOCK_BOOTTIME);
-            r->next_discovery_ms = 0;
+        if (r->bridge_phase == BRIDGE_ABSENT && start_volume_bridge(r, bridge_create) < 0) {
+            emit(r, "{\"kind\":\"error\",\"operation\":\"volume_create\",\"errno\":%d}", errno);
+            r->phase = RUN_STOP; r->result = 28; return;
         }
         emit(r, "{\"kind\":\"lease\",\"phase\":\"armed\",\"heartbeat_deadline_ms\":%" PRId64 ",\"session_end_ms\":%" PRId64 "}",
              r->lease.heartbeat_deadline_ms, r->lease.session_epoch_ms);
@@ -919,10 +953,9 @@ static int run(RunMode mode, int64_t duration_ms) {
             discover(&r);
             r.next_discovery_ms = now + (r.bridge_phase == BRIDGE_STARTING ? 50 : 1000);
         }
-        if (r.bridge_phase == BRIDGE_STARTING && now - r.bridge_created_ms > 2000) {
-            emit(&r, "{\"kind\":\"error\",\"operation\":\"volume_ready_timeout\"}");
-            r.phase = RUN_STOP; r.result = 34;
-        }
+        if (r.phase == RUN_STOP) break;
+        warm_volume_bridge(&r, bridge_create);
+        check_volume_deadline(&r, now);
         try_grabs(&r);
         flush_output(&r);
         if (r.phase == RUN_STOP) break;

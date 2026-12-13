@@ -23,6 +23,9 @@ clang -std=c11 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O2 -I. \
 clang -std=c11 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O2 -I. \
   tests/test_grab_sources.c policy.c -o test_grab_sources
 ./test_grab_sources
+clang -std=c11 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O2 -I. \
+  tests/test_volume_warmup.c policy.c -o test_volume_warmup
+./test_volume_warmup
 ```
 
 The resulting ARM Android PIE depends only on system `libc.so` and `libdl.so`.
@@ -100,6 +103,14 @@ normal permission-setting delay without suspending recovery for the helper's
 own device. A missing or mismatched identity receives no exemption. The actual
 physical grab still waits for the existing exact evdev bridge identity and its
 settling interval.
+
+The controlled observer registers the same volume-only bridge once after
+initial discovery settles, rather than requiring Android to enumerate it while
+the TV wakes. No ARM, key forwarding or hardware grab occurs from this warm-up.
+The passive monitor mode never creates it. An unsuccessful registration leaves
+the observer disarmed and able to use the usual ARM-time creation path. A
+registration still pending after five seconds is destroyed if disarmed and
+stops the helper if armed. These are readiness bounds, not lease extensions.
 
 Before a power-recovery decision, send `STATUS` then `DRAIN <nonce>` in one
 pipe write. The controller must process every preceding event and await the
