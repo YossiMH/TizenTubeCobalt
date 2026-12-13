@@ -124,3 +124,31 @@ const legacy=add(330);
 assert(legacy.parentNode);
 observer([{type:'childList',target:root,addedNodes:[legacy],removedNodes:[]}]);
 assert(!legacy.parentNode,'legacy fallback still removes forbidden additions');
+
+// Cobalt navigates through the TV hash router. A link to the next tile
+// identifies the tile, never the currently playing video underneath it.
+location.href='https://test.invalid/tv#/watch?v='+id(24);
+const likedTile=add(17), savedTile=add(500,'ytlr-watch-next-renderer');
+S.playlist.add(id(500));
+likedTile.children[0].attrs.href='#/watch?v='+id(17);
+savedTile.children[0].attrs.href='https://test.invalid/tv#/watch/'+id(500);
+pulse();
+assert(likedTile.parentNode,'a phone like with a TV hash link was discarded');
+assert(savedTile.parentNode,'a saved-list member with a TV path link was discarded');
+assert.strictEqual(mod.elementVideoId(likedTile),id(17));
+assert.strictEqual(mod.elementVideoId(savedTile),id(500));
+S.playlist.delete(id(500));
+pulse();
+assert(!savedTile.parentNode,'permission may not survive reuse of the parsed link');
+location.href='https://test.invalid/watch?v='+id(17);
+likedTile.children[0].attrs.href='#/watch?list=anything&v='+id(837);
+assert.strictEqual(mod.elementVideoId(likedTile),id(837),'a fragment cannot inherit the current video');
+pulse();
+assert(!likedTile.parentNode,'a nonmember on a recycled tile must disappear');
+const badLink = href=>mod.elementVideoId(new Elem('a',{href}));
+assert.strictEqual(badLink('#/watch?v='+id(4)+'&v='+id(5)),null);
+assert.strictEqual(badLink('#/watch?v='),null);
+assert.strictEqual(badLink('#/browse?c=VLPLlibrary&v='+id(2)),null);
+assert.strictEqual(badLink('/watch?v='+id(3)+'#/watch?v='+id(5)),null);
+assert.strictEqual(badLink('/tv#/watch?v='+id(2)+'&list=ignored'),id(2));
+console.log('TV hash-linked likes and saved items respect the tile target and current membership');
