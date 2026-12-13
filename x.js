@@ -171,8 +171,8 @@ function cont(x){var a=[];function add(c){if(typeof c=='string'&&c&&a.indexOf(c)
 function json(s){try{return typeof s=='string'&&s?JSON.parse(s):null}catch(e){return null}}
 function authed(){try{return Object.keys(S.hdr).some(function(k){return k.toLowerCase()=='authorization'&&!!S.hdr[k]})||(S.ctx&&S.ctx.user&&(S.ctx.user.onBehalfOfUser||S.ctx.user.delegatedThirdPartyIdentity||S.ctx.user.authenticatedUser))}catch(e){return false}}
 function resetAccountLists(){
-  pollWork={likes:0,saved:0};
-  S.ready=false;
+  pollWork={likes:0,saved:0,boot:0};
+  S.ready=false;S.booting=false;
   S.p=null;
   S.liked.clear();
   S.subs.clear();
@@ -1033,12 +1033,12 @@ function watchMorningLifecycle(){
 // parallel playlist reads avoid issuing a request for every saved list at once.
 var ACCOUNT_LIBRARY_SYNC_MS=30000,SAVED_PLAYLIST_CONCURRENCY=3,SAVED_PLAYLIST_PAGE_LIMIT=120;
 var LIBRARY_RECHECK_MS=180000;
-var pollWork={likes:0,saved:0};
-// Limit background account reads only. Apply the deadline to JSON too.
+var pollWork={likes:0,saved:0,boot:0};
+// Limit account reads (including startup), never user-initiated playback. Apply the deadline to JSON too.
 // Older TV runtimes may not cancel fetches. Allow one replacement wave,
 // and retain unsettled reads against that account's budget until they settle.
 async function libraryPost(ep,b,base,lane){
-  var owner=pollWork,limit=lane==='likes'?2:2*SAVED_PLAYLIST_CONCURRENCY;
+  var owner=pollWork,limit=lane==='likes'?2:lane==='boot'?4:2*SAVED_PLAYLIST_CONCURRENCY;
   if(owner[lane]>=limit)throw Error('account refresh busy');
   var controller=typeof w.AbortController==='function'?new w.AbortController():null,timer;
   owner[lane]++;
@@ -1211,14 +1211,59 @@ function startBackgroundEnrichment(env){
   };
   if(typeof w.setTimeout=='function')w.setTimeout(run,2500);else Promise.resolve().then(run);
 }
-async function boot(env){env=env||{};cfg();if(!S.ctx)throw Error('no context');var lo=false,so=false,errs=[];await Promise.all([post('browse',{browseId:'VLLL'},env.apiBase).then(function(x){liked(x);lo=true}).catch(function(e){errs.push('liked '+e)}),post('browse',{browseId:'FEchannels'},env.apiBase).then(function(x){channels(x);so=true}).catch(function(e){errs.push('subscriptions '+e)})]);if(!lo||!so){for(var i=0;i<errs.length;i++)S.errors.push(errs[i]);throw Error('allowlist partial: '+(errs[errs.length-1]||'required source unavailable'))}S.loggedIn=true;S.ready=true;startBackgroundEnrichment(env);return S}
+async function boot(env,context){
+  if(!context)throw Error('no context');
+  // A first paint needs both pages from the SAME successful attempt.
+  // A partial response must not leave stale likes/subscriptions for retry.
+  var results=await Promise.allSettled(['VLLL','FEchannels'].map(function(id){
+    return libraryPost('browse',{browseId:id},env.apiBase,'boot');
+  }));
+  if(context!==S.ctx)throw Error('superseded account');
+  var errors=[];
+  results.forEach(function(r,i){
+    if(r.status!=='fulfilled'||!trusted(r.value))
+      errors.push((i?'subscriptions ':'liked ')+(r.reason||'invalid response'));
+  });
+  if(errors.length)throw Error('allowlist partial: '+errors.join(', '));
+  liked(results[0].value);channels(results[1].value);
+  S.loggedIn=true;S.ready=true;startBackgroundEnrichment(env);return S;
+}
 
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms)})}
 function retryDelaySchedule(maxAttempts,baseDelayMs,capMs){var d=[];for(var i=1;i<maxAttempts;i++){d.push(Math.min(baseDelayMs*Math.pow(2,i-1),capMs))}return d}
-async function bootWithRetry(env){env=env||{};cfg();S.booting=true;S.ready=false;renderStatus();var max=env.maxAttempts||5,base=env.baseDelayMs||1000,cap=env.capMs||16000,sched=retryDelaySchedule(max,base,cap),last;for(var i=0;i<max;i++){try{await boot(env);S.errors=[];S.booting=false;renderStatus();try{sweepDom()}catch(e){S.errors.push('dom sweep '+e)}return{ok:true,attempts:i+1}}catch(e){S.retries++;last=e;S.errors.push('boot attempt '+(i+1)+': '+e);if(/\b(?:401|403)\b/.test(String(e)))S.loggedIn=false;if(i<sched.length)await sleep(sched[i])}}S.booting=false;var genuine=S.errors.some(function(e){return /\b(?:401|403)\b/.test(String(e))});if(genuine){S.loggedIn=false;S.ready=true;renderStatus();if(typeof console!='undefined'&&console.log)console.log('[allowed-only] genuine unauthenticated proof: everything blocked');return{ok:false,attempts:max,guest:true,error:String(last)}}S.ready=false;renderStatus();return{ok:false,attempts:max,error:String(last)}}
+async function bootWithRetry(env){
+  env=env||{};cfg();
+  var account=S.ctx,owner=pollWork,authFailure=false;
+  function current(){return owner===pollWork&&S.ctx===account}
+  S.booting=true;S.ready=false;renderStatus();
+  var max=env.maxAttempts||5,base=env.baseDelayMs||1000,cap=env.capMs||16000,
+      sched=retryDelaySchedule(max,base,cap),last;
+  for(var i=0;i<max;i++){
+    if(!current())return{ok:false,attempts:i,superseded:true};
+    try{
+      await boot(env,account);
+      if(!current())return{ok:false,attempts:i+1,superseded:true};
+      S.errors=[];S.booting=false;renderStatus();
+      try{sweepDom()}catch(e){S.errors.push('dom sweep '+e)}
+      return{ok:true,attempts:i+1};
+    }catch(e){
+      if(!current())return{ok:false,attempts:i+1,superseded:true};
+      S.retries++;last=e;S.errors.push('boot attempt '+(i+1)+': '+e);
+      if(/\b(?:401|403)\b/.test(String(e))){S.loggedIn=false;authFailure=true}
+      if(i<sched.length)await sleep(sched[i]);
+    }
+  }
+  S.booting=false;
+  if(authFailure){
+    S.loggedIn=false;S.ready=true;renderStatus();
+    if(typeof console!='undefined'&&console.log)console.log('[allowed-only] genuine unauthenticated proof: everything blocked');
+    return{ok:false,attempts:max,guest:true,error:String(last)};
+  }
+  S.ready=false;renderStatus();return{ok:false,attempts:max,error:String(last)};
+}
 
-async function heal(env){env=env||{};for(var i=0;i<(env.healCycles||30);i++){await sleep(env.healDelayMs||60000);if(S.ready&&!S.errors.length&&(S.liked.size||S.subs.size))return;var r=await bootWithRetry(env);if(r.ok||r.guest)return}}
-function ensure(){if(S.ready)return Promise.resolve(S);if(S.p)return S.p;cfg();if(!S.ctx)return Promise.resolve(null);S.p=bootWithRetry({}).then(function(r){renderStatus();if(typeof console!='undefined'&&console.log)console.log('[allowed-only] boot '+(r.ok?'ready':'unavailable, self-healing')+' ('+S.liked.size+' liked, '+S.subs.size+' subscribed)');if(!r.ok)heal({});return S});return S.p}
+async function heal(env){env=env||{};var owner=pollWork;for(var i=0;i<(env.healCycles||30);i++){await sleep(env.healDelayMs||60000);if(owner!==pollWork)return;if(S.ready&&!S.errors.length&&(S.liked.size||S.subs.size))return;var r=await bootWithRetry(env);if(r.ok||r.guest||r.superseded)return}}
+function ensure(){if(S.ready)return Promise.resolve(S);if(S.p)return S.p;cfg();if(!S.ctx)return Promise.resolve(null);S.p=bootWithRetry({}).then(function(r){if(r.superseded)return S;renderStatus();if(typeof console!='undefined'&&console.log)console.log('[allowed-only] boot '+(r.ok?'ready':'unavailable, self-healing')+' ('+S.liked.size+' liked, '+S.subs.size+' subscribed)');if(!r.ok)heal({});return S});return S.p}
 async function verifyDirectVideo(v){if(!v)return false;if(S.ready&&ok(v))return true;try{cfg();if(S.ctx)ensure();for(var i=0;i<180&&!S.ready;i++){await sleep(1000);cfg();if(S.ctx)ensure()}if(!S.ready||S.loggedIn===false)return false;if(ok(v))return true;var x=await post('player',{videoId:v}),d=x&&x.videoDetails||{},id=d.videoId,c=uc(d.channelId)||uc(d.externalChannelId);if(id!==v||!c)return false;S.v2c.set(v,c);return ok(v,c)}catch(e){S.errors.push('direct '+e);return false}}
 function gateDirectRoute(){try{if(R.busy||!w.location)return;var v=routeVideoId();if(!v||ok(v))return;R.busy=true;R.pending=v;R.hash=w.location.hash||('#/watch?v='+v);w.location.hash='#/';verifyDirectVideo(v).then(function(allowed){var same=R.pending===v,h=R.hash;R.busy=false;if(same){R.pending=null;R.hash=null}if(allowed&&same&&h)w.location.hash=h;else if(same&&typeof console!='undefined'&&console.log)console.log('[allowed-only] direct route blocked '+v)})}catch(e){R.busy=false}}
 function installRouteGate(){if(R.installed)return;R.installed=true;if(w.addEventListener)w.addEventListener('hashchange',function(){if(w.setTimeout)w.setTimeout(gateDirectRoute,0);else gateDirectRoute()});if(w.setTimeout)w.setTimeout(gateDirectRoute,0)}

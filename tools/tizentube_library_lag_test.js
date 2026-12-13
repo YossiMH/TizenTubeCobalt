@@ -119,8 +119,57 @@ async function capped() {
     assert.strictEqual(timers.size,0);
   }finally{unblock();await drain();}
 }
+const channel=id=>({contents:[{channelRenderer:{channelId:id,title:{simpleText:id}}}]});
+async function stalledBoot() {
+  globalThis.AbortController=original.AbortController;
+  let calls=0,unblock,result;
+  const wait=new Promise(r=>{unblock=r});
+  setup(async id=>{
+    if(id==='VLLL'){
+      if(++calls===1){await wait;return response(page('expired-at-boot'));}
+      return response(page('boot-like'));
+    }
+    assert.strictEqual(id,'FEchannels');
+    return response(channel(calls===1?'UCpartial':'UCcurrent'));
+  });
+  S.subs.clear();S.allowedNames.clear();S.errors.length=0;
+  try{
+    mod.bootWithRetry({maxAttempts:2,baseDelayMs:50}).then(r=>{result=r;});
+    await drain();assert(!S.ready);
+    elapse(12000);await drain();elapse(50);await drain();
+    assert(result&&result.ok,'hung boot must release the renderer and retry');
+    assert.strictEqual(result.attempts,2);
+    assert(S.ready&&mod.allowed('boot-like')&&S.subs.has('UCcurrent'));
+    assert(!S.subs.has('UCpartial')&&!S.allowedNames.has('ucpartial'));
+    unblock();await drain();assert(!mod.allowed('expired-at-boot'));
+  }finally{unblock();await drain();}
+}
+async function rotatedBoot() {
+  let unblock,result;
+  const wait=new Promise(r=>{unblock=r});
+  setup(async id=>{if(id==='VLLL'){await wait;return {ok:false,status:403};}
+                    return response(channel('UColder'));});
+  S.subs.clear();S.allowedNames.clear();S.errors.length=0;
+  try{
+    mod.bootWithRetry({maxAttempts:1}).then(r=>{result=r;});
+    await drain();
+    S.ctx={client:{clientName:'TV'},user:{authenticatedUser:'second'}};
+    S.loggedIn=true;S.ready=true;S.booting=false;
+    unblock();await drain();
+    assert(result&&result.superseded,'old login failure must not replace the new account with guest mode');
+    assert(S.loggedIn&&S.ready&&!S.subs.has('UColder')&&!S.allowedNames.has('ucolder'));
+    assert.strictEqual(S.errors.length,0);
+  }finally{unblock();await drain();}
+}
+async function partialBoot() {
+  setup(async id=>response(id==='VLLL'?{error:{code:503}}:channel('UCignored')));
+  S.subs.clear();S.allowedNames.clear();S.errors.length=0;
+  const result=await mod.bootWithRetry({maxAttempts:1});
+  assert(!result.ok&&!result.guest&&!S.ready&&!S.subs.has('UCignored'),
+    '200 error pages must not authorize a partial boot');
+}
 async function run() {
-  for(const test of [unrelated, pool, ()=>hungBody(true), ()=>hungBody(false), capped]){
+  for(const test of [unrelated, pool, ()=>hungBody(true), ()=>hungBody(false), capped, stalledBoot, rotatedBoot, partialBoot]){
     timers.clear();
     try {await test();console.log('PASS',test.name||'hung body');}
     catch(e){console.error('FAIL',test.name,e.message);process.exitCode=1;}
