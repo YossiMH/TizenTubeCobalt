@@ -79,6 +79,8 @@ typedef struct {
     TopologyNode topology_nodes[MAX_DEVICES];
     const char *input_directory;
     int bridge_warm_attempted;
+    int bridge_waiting_for_first_arm;
+    int64_t bridge_ready_by_ms;
     int64_t bridge_created_ms;
     int64_t next_discovery_ms;
     int64_t end_ms;
@@ -723,6 +725,8 @@ static int start_volume_bridge(Runtime *r, int (*create_device)(void)) {
     r->bridge_phase = BRIDGE_STARTING;
     capture_bridge_identity(r);
     r->bridge_created_ms = clock_ms(CLOCK_BOOTTIME);
+    r->bridge_ready_by_ms = r->bridge_created_ms + VOLUME_READY_TIMEOUT_MS;
+    r->bridge_waiting_for_first_arm = 0;
     r->next_discovery_ms = 0;
     return 0;
 }
@@ -738,12 +742,12 @@ static void warm_volume_bridge(Runtime *r, int (*create_device)(void)) {
         r->bridge_phase != BRIDGE_ABSENT || r->bridge_fd >= 0 ||
         !recovery_topology_ready(r)) return;
     r->bridge_warm_attempted = 1;
-    (void)start_volume_bridge(r, create_device);
+    if (start_volume_bridge(r, create_device) == 0) r->bridge_waiting_for_first_arm = 1;
 }
 
 static void check_volume_deadline(Runtime *r, int64_t now) {
     if (r->bridge_phase != BRIDGE_STARTING ||
-        now - r->bridge_created_ms <= VOLUME_READY_TIMEOUT_MS) return;
+        now <= r->bridge_ready_by_ms) return;
     if (r->lease.phase == LEASE_DISARMED) {
         bridge_destroy(r);
         return;
@@ -799,6 +803,13 @@ static void apply_command(Runtime *r, const char *command) {
         if (r->bridge_phase == BRIDGE_ABSENT && start_volume_bridge(r, bridge_create) < 0) {
             emit(r, "{\"kind\":\"error\",\"operation\":\"volume_create\",\"errno\":%d}", errno);
             r->phase = RUN_STOP; r->result = 28; return;
+        }
+        /* A registration begun while idle must not consume a subsequent
+         * active readiness budget. Only the first valid ARM can start that
+         * budget; heartbeats never move it or the settling timestamp. */
+        if (r->bridge_phase == BRIDGE_STARTING && r->bridge_waiting_for_first_arm) {
+            r->bridge_waiting_for_first_arm = 0;
+            r->bridge_ready_by_ms = clock_ms(CLOCK_BOOTTIME) + VOLUME_READY_TIMEOUT_MS;
         }
         emit(r, "{\"kind\":\"lease\",\"phase\":\"armed\",\"heartbeat_deadline_ms\":%" PRId64 ",\"session_end_ms\":%" PRId64 "}",
              r->lease.heartbeat_deadline_ms, r->lease.session_epoch_ms);

@@ -74,14 +74,53 @@ int main(void) {
     warm_volume_bridge(&r, acquire);
     assert(calls == 2);
 
+    /* A late add/remove has no current owned identity. The real inotify watch
+     * must stay live and report a gap instead of exempting the reused node. */
+    char directory[] = "./volume-warm-XXXXXX";
+    assert(mkdtemp(directory) != NULL);
+    Runtime watcher = base(-1);
+    assert(watch_topology(&watcher, directory) == 0);
+    watcher.discovery_phase = DISCOVERY_COMPLETE;
+    assert(pipe2(bridge, O_NONBLOCK) == 0);
+    output = bridge[1];
+    warm_volume_bridge(&watcher, acquire);
+    assert(watcher.bridge_phase == BRIDGE_STARTING);
+    check_volume_deadline(&watcher, watcher.bridge_ready_by_ms + 1);
+    assert(watcher.bridge_fd == -1 && !own_bridge_node(&watcher, 18));
+    assert(close(bridge[0]) == 0);
+    char node[128];
+    assert(snprintf(node, sizeof(node), "%s/event18", directory) < (int)sizeof(node));
+    int delayed = open(node, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    assert(delayed >= 0 && close(delayed) == 0 && unlink(node) == 0);
+    apply_command(&watcher, "DRAIN 502");
+    assert(watcher.topology_phase == TOPOLOGY_WATCHING && watcher.phase == RUN_CONTINUE);
+    assert(watcher.topology_generation > 0);
+    assert(close(watcher.topology_fd) == 0 && rmdir(directory) == 0);
+
     /* An ordinary active-session failure is still terminal. Teardown frees
      * exactly the bridge descriptor, not the watcher or unrelated inputs. */
     assert(pipe2(bridge, O_NONBLOCK) == 0);
     output = bridge[1];
     r = base(observer[0]);
     warm_volume_bridge(&r, acquire);
-    r.lease.phase = LEASE_ARMED;
-    check_volume_deadline(&r, r.bridge_created_ms + 5001);
+    r.topology_phase = TOPOLOGY_UNWATCHED; /* use the parser with no hardware */
+    r.bridge_created_ms -= 4999;
+    r.bridge_ready_by_ms -= 4999;
+    int64_t created = r.bridge_created_ms;
+    int64_t before = clock_ms(CLOCK_BOOTTIME);
+    char line[96];
+    assert(snprintf(line, sizeof(line), "ARM 9000 %" PRId64,
+                    clock_ms(CLOCK_REALTIME) + 50000) < (int)sizeof(line));
+    apply_command(&r, line);
+    assert(r.lease.phase == LEASE_ARMED && r.bridge_ready_by_ms >= before + 5000);
+    assert(r.bridge_created_ms == created && r.lease.heartbeat_deadline_ms <= clock_ms(CLOCK_BOOTTIME) + 9000);
+    int64_t deadline = r.bridge_ready_by_ms;
+    check_volume_deadline(&r, before + 2);
+    assert(r.phase == RUN_CONTINUE);
+    assert(poll(NULL, 0, 2) == 0);
+    apply_command(&r, line);
+    assert(r.bridge_ready_by_ms == deadline && r.bridge_created_ms == created);
+    check_volume_deadline(&r, deadline + 1);
     assert(r.phase == RUN_STOP && r.result == 34 && r.output_length > 0);
     bridge_destroy(&r);
     assert(read(bridge[0], &c, 1) == 0);
