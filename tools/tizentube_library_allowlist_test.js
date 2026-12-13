@@ -16,7 +16,7 @@ function reset() {
   for (const stateName of [
     'playlist', 'savedPlaylists', 'savedPlaylistContinuations',
     'savedLibraryContinuations', 'likedContinuations', 'pendingSavedPlaylists',
-    'playlistMembers', 'playlistTokenOwners', 'completePlaylists', 'playlistFingerprints',
+    'playlistMembers', 'playlistTokenOwners', 'completePlaylists', 'playlistFingerprints', 'shuffleControls',
     'music', 'purchased', 'accountVideos',
   ]) {
     const memberships = mod.state[stateName];
@@ -433,6 +433,23 @@ const tests = {
       revision=3;await mod.refreshRecentAccountLibrary({});
       assert.strictEqual(mod.allowed('new-member'),false);
     }finally{Object.assign(state,previous)}
+  },
+  'native-shuffle-control-and-approved-order': () => {
+    reset();
+    const p=JSON.parse(JSON.stringify(capturedPlaylistVideoListPage));
+    const columns=p.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content.twoColumnRenderer;
+    const tile=columns.rightColumn.playlistVideoListRenderer.contents[0].tileRenderer;
+    tile.contentId='abcdefghijk';tile.onSelectCommand.watchEndpoint.videoId='abcdefghijk';
+    columns.leftColumn={entityMetadataRenderer:{buttons:[{buttonRenderer:{text:{simpleText:'Repeat'}}}]}};
+    assert.strictEqual(mod.addPlaylistShuffleControl(p,{browseId:'VLPLcaptured-owned'}),false);
+    mod.state.liked.add('abcdefghijk');
+    assert.strictEqual(mod.addPlaylistShuffleControl(p,{browseId:'VLPLdifferent'}),false);
+    assert.strictEqual(mod.addPlaylistShuffleControl(p,{browseId:'VLPLcaptured-owned'}),true);
+    const buttons=columns.leftColumn.entityMetadataRenderer.buttons;
+    assert.strictEqual(buttons[1].buttonRenderer.text.simpleText,'Shuffle');
+    assert.strictEqual(buttons[1].buttonRenderer.navigationEndpoint.watchEndpoint.videoId,'abcdefghijk');
+    assert.strictEqual(mod.addPlaylistShuffleControl(p,{browseId:'VLPLcaptured-owned'}),false);
+    assert.deepStrictEqual(mod.shuffleOrder(['a','b','a','c'],()=>0),['b','c','a']);
   },
   'playlist-membership': () => {
     reset();

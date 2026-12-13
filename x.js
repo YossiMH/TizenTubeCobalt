@@ -1,6 +1,6 @@
 (function(g,f){var a=f(g||{});if(typeof module!='undefined'&&module.exports)module.exports=a;if(g&&g.document&&g.location)a.install()})(typeof window!='undefined'?window:globalThis,function(w){'use strict';
 if(w.__ttAllowedOnly)return w.__ttAllowedOnly;
-var S={liked:new Set,subs:new Set,playlist:new Set,savedPlaylists:new Set,savedPlaylistContinuations:new Set,savedLibraryContinuations:new Set,likedContinuations:new Set,pendingSavedPlaylists:new Set,playlistMembers:new Map,playlistTokenOwners:new Map,completePlaylists:new Set,playlistFingerprints:new Map,likedHead:null,likedComplete:false,librarySync:null,librarySyncAfter:0,music:new Set,purchased:new Set,accountVideos:new Set,v2c:new Map,ctx:null,key:null,hdr:{},ready:false,p:null,fetch0:null,installed:false,errors:[],retries:0,loggedIn:null,lastLoggedIn:null,stripped:0,booting:false,mediaGate:'pending',statusEl:null,statusWatcher:null,xhrArmed:false,arm:null,armFail:0,allowedNames:new Set,morningProgress:null,morningPlaying:null};
+var S={liked:new Set,subs:new Set,playlist:new Set,savedPlaylists:new Set,savedPlaylistContinuations:new Set,savedLibraryContinuations:new Set,likedContinuations:new Set,pendingSavedPlaylists:new Set,playlistMembers:new Map,playlistTokenOwners:new Map,completePlaylists:new Set,playlistFingerprints:new Map,shuffleControls:new Set,shuffleQueue:null,shuffleLoading:null,likedHead:null,likedComplete:false,librarySync:null,librarySyncAfter:0,music:new Set,purchased:new Set,accountVideos:new Set,v2c:new Map,ctx:null,key:null,hdr:{},ready:false,p:null,fetch0:null,installed:false,errors:[],retries:0,loggedIn:null,lastLoggedIn:null,stripped:0,booting:false,mediaGate:'pending',statusEl:null,statusWatcher:null,xhrArmed:false,arm:null,armFail:0,allowedNames:new Set,morningProgress:null,morningPlaying:null};
 var R={busy:false,pending:null,hash:null,installed:false};
 var REASON='Only videos you liked or videos from channels you subscribe to are available.';
 function statusText(){if(S.booting)return'Restricted YouTube - Loading your liked videos and subscriptions...';if(S.loggedIn===true&&(S.errors.length||!S.ready))return'Restricted YouTube - Protecting you: list unavailable, retrying';if(S.ready&&S.loggedIn===true)return'Restricted YouTube - Ready: '+S.liked.size+' liked, '+S.subs.size+' subscribed';if(S.loggedIn===false&&S.ready)return'Restricted YouTube - Signed out: all videos blocked';if(!S.ready)return'Restricted YouTube - Protecting you: list unavailable, retrying';return'Restricted YouTube - Starting...'}
@@ -128,11 +128,109 @@ function sweepDom(){if(!S.allowedNames.size&&(!S.ready||S.subs.size>0))return 0;
 function cont(x){var a=[];function add(c){if(typeof c=='string'&&c&&a.indexOf(c)<0)a.push(c)}walk(x,function(o,p){var k=p.length?String(p[p.length-1]):'';if(k=='continuationItemRenderer'){add(o.continuationEndpoint&&o.continuationEndpoint.continuationCommand&&o.continuationEndpoint.continuationCommand.token);add(o.continuationEndpoint&&o.continuationEndpoint.nextContinuationData&&o.continuationEndpoint.nextContinuationData.continuation)}if(o.nextContinuationData)add(o.nextContinuationData.continuation)});return a}
 function json(s){try{return typeof s=='string'&&s?JSON.parse(s):null}catch(e){return null}}
 function authed(){try{return Object.keys(S.hdr).some(function(k){return k.toLowerCase()=='authorization'&&!!S.hdr[k]})||(S.ctx&&S.ctx.user&&(S.ctx.user.onBehalfOfUser||S.ctx.user.delegatedThirdPartyIdentity||S.ctx.user.authenticatedUser))}catch(e){return false}}
-function cfg(){try{var y=w.ytcfg;if(!y)return;var get=typeof y.get=='function'?function(k){return y.get(k)}:function(k){return y.data_&&y.data_[k]};S.ctx=S.ctx||get('INNERTUBE_CONTEXT');S.key=S.key||get('INNERTUBE_API_KEY');var li=get('LOGGED_IN'),signed=authed();if(signed)S.loggedIn=true;else if(li===true)S.loggedIn=true;else if(li===false)S.loggedIn=false;if(S.loggedIn!==null&&S.loggedIn!==S.lastLoggedIn){S.lastLoggedIn=S.loggedIn;S.ready=false;S.p=null;S.liked.clear();S.subs.clear();S.playlist.clear();S.savedPlaylists.clear();S.savedPlaylistContinuations.clear();S.savedLibraryContinuations.clear();S.likedContinuations.clear();S.pendingSavedPlaylists.clear();S.playlistMembers.clear();S.playlistTokenOwners.clear();S.completePlaylists.clear();S.playlistFingerprints.clear();S.likedHead=null;S.likedComplete=false;S.librarySync=null;S.librarySyncAfter=0;S.music.clear();S.purchased.clear();S.accountVideos.clear();S.v2c.clear();S.allowedNames.clear();S.morningProgress=null;S.morningProgressAt=0;S.morningHistoryStatus=null;S.morningHistoryAccountIdentity=null;S.morningStatusUntilElapsed=0;S.errors=[];S.retries=0;S.stripped=0;S.booting=false;S.mediaGate='pending';S.ctx=null;S.key=null;renderStatus()}}catch(e){}}
+function cfg(){try{var y=w.ytcfg;if(!y)return;var get=typeof y.get=='function'?function(k){return y.get(k)}:function(k){return y.data_&&y.data_[k]};S.ctx=S.ctx||get('INNERTUBE_CONTEXT');S.key=S.key||get('INNERTUBE_API_KEY');var li=get('LOGGED_IN'),signed=authed();if(signed)S.loggedIn=true;else if(li===true)S.loggedIn=true;else if(li===false)S.loggedIn=false;if(S.loggedIn!==null&&S.loggedIn!==S.lastLoggedIn){S.lastLoggedIn=S.loggedIn;S.ready=false;S.p=null;S.liked.clear();S.subs.clear();S.playlist.clear();S.savedPlaylists.clear();S.savedPlaylistContinuations.clear();S.savedLibraryContinuations.clear();S.likedContinuations.clear();S.pendingSavedPlaylists.clear();S.playlistMembers.clear();S.playlistTokenOwners.clear();S.completePlaylists.clear();S.playlistFingerprints.clear();S.shuffleControls.clear();S.shuffleQueue=null;S.shuffleLoading=null;S.likedHead=null;S.likedComplete=false;S.librarySync=null;S.librarySyncAfter=0;S.music.clear();S.purchased.clear();S.accountVideos.clear();S.v2c.clear();S.allowedNames.clear();S.morningProgress=null;S.morningProgressAt=0;S.morningHistoryStatus=null;S.morningHistoryAccountIdentity=null;S.morningStatusUntilElapsed=0;S.errors=[];S.retries=0;S.stripped=0;S.booting=false;S.mediaGate='pending';S.ctx=null;S.key=null;renderStatus()}}catch(e){}}
 function url(x){try{return new URL(typeof x=='string'?x:x&&x.url||'',w.location&&w.location.href||'https://www.youtube.com/')}catch(e){return null}}
 function isapi(u){return u&&u.pathname.indexOf('/youtubei/v1/')>=0}
 function filtapi(u){return isapi(u)&&/(browse|search|next|player|reel|queue|get_mobile_playback|notification)/.test(u.pathname)}
-function payload(u,x,b){if(u&&/\/browse$/.test(u.pathname)){rememberChannelPageVideos(x);learnAccountPlaylistResponse(x,b)}var y=/\/player$/.test(u.pathname)?player(x):filter(x);return w.__ttEnhancePayload?w.__ttEnhancePayload(u,y):y}
+function payload(u,x,b){
+  var browsing=u&&/\/browse$/.test(u.pathname);
+  if(browsing){rememberChannelPageVideos(x);learnAccountPlaylistResponse(x,b)}
+  var y=/\/player$/.test(u.pathname)?player(x):filter(x);
+  if(browsing)addPlaylistShuffleControl(y,b);
+  return w.__ttEnhancePayload?w.__ttEnhancePayload(u,y):y;
+}
+// YouTube TV currently supplies Repeat but no Shuffle in playlist headers.
+// Add a normal TV button, using only approved members and no new permission.
+function playlistColumns(x){
+  try{return x.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content.twoColumnRenderer||null}catch(e){return null}
+}
+function playlistResponseMatches(c,id){
+  var list=c&&c.rightColumn&&c.rightColumn.playlistVideoListRenderer,p=list&&list.playlistId;
+  return typeof p==='string'&&('VL'+p===id||p===id);
+}
+function playlistRouteId(){
+  try{var h=w.location&&w.location.hash||'',q=h.indexOf('?');if(q<0||h.slice(0,q)!=='#/browse')return null;
+    var id=new URLSearchParams(h.slice(q+1)).get('c');return /^VL[\w-]+$/.test(id||'')?id:null;
+  }catch(e){return null}
+}
+function addPlaylistShuffleControl(x,b){
+  if(!S.ready||S.loggedIn!==true||!b||!/^VL[\w-]+$/.test(b.browseId||''))return false;
+  var id=b.browseId,c=playlistColumns(x);
+  if(!playlistResponseMatches(c,id))return false;
+  var header=c.leftColumn&&c.leftColumn.entityMetadataRenderer;
+  if(!header)return false;
+  var ids=Array.from(playlistItems(c.rightColumn)).filter(function(v){return /^[\w-]{11}$/.test(v)&&ok(v)});
+  if(!ids.length)return false;
+  var buttons=Array.isArray(header.buttons)?header.buttons:(header.buttons=[]);
+  if(buttons.some(function(v){var a=v&&v.buttonRenderer;return a&&(a.icon&&a.icon.iconType==='SHUFFLE'||a.text&&a.text.simpleText==='Shuffle')}))return false;
+  buttons.push({buttonRenderer:{isDisabled:false,text:{simpleText:'Shuffle'},icon:{iconType:'SHUFFLE'},
+    accessibilityData:{accessibilityData:{label:'Shuffle'}},
+    navigationEndpoint:{watchEndpoint:{videoId:ids[0]}}}});
+  S.shuffleControls.add(id);return true;
+}
+function shuffleOrder(values,random){
+  var a=Array.from(new Set(values)),rng=random||Math.random;
+  for(var i=a.length-1;i>0;i--){var j=Math.floor(rng()*(i+1));var v=a[i];a[i]=a[j];a[j]=v}
+  return a;
+}
+async function shuffleCandidates(id,context){
+  var cached=S.playlistMembers.get(id);
+  if(cached&&S.completePlaylists.has(id))return Array.from(cached).filter(function(v){return ok(v)});
+  // A public playlist is read only for ordering; it cannot grant permission.
+  var candidates=new Set,q=[{browseId:id}],seen=new Set,n=0;
+  while(q.length&&n<SAVED_PLAYLIST_PAGE_LIMIT){
+    if(!libraryAccountCurrent(context)||playlistRouteId()!==id)throw Error('playlist changed');
+    var x=await post('browse',q.shift());
+    if(!libraryAccountCurrent(context)||playlistRouteId()!==id||!trusted(x))throw Error('playlist unavailable');
+    if(n===0&&!playlistResponseMatches(playlistColumns(x),id))throw Error('playlist identity changed');
+    playlistItems(x,candidates);n++;
+    cont(x).forEach(function(c){if(!seen.has(c)){seen.add(c);q.push({continuation:c})}});
+  }
+  if(q.length)throw Error('playlist too large for complete shuffle');
+  return Array.from(candidates).filter(function(v){return ok(v)});
+}
+function playNextShuffled(){
+  var q=S.shuffleQueue;
+  if(!q||!libraryAccountCurrent(q.context)||morningStartupLeaseLive()||schoolBannerLeaseLive()){S.shuffleQueue=null;return false}
+  while(q.ids.length){
+    var v=q.ids.shift();if(!/^[\w-]{11}$/.test(v)||!ok(v))continue;
+    q.current=v;w.location.hash='#/watch?v='+encodeURIComponent(v);return true;
+  }
+  S.shuffleQueue=null;return false;
+}
+async function startPlaylistShuffle(id){
+  if(S.shuffleLoading||!S.shuffleControls.has(id)||playlistRouteId()!==id||!S.ready||S.loggedIn!==true||morningStartupLeaseLive()||schoolBannerLeaseLive())return false;
+  var ticket={context:S.ctx};S.shuffleLoading=ticket;
+  try{
+    var ids=await shuffleCandidates(id,ticket.context);
+    if(S.shuffleLoading!==ticket||!libraryAccountCurrent(ticket.context)||playlistRouteId()!==id||!ids.length)return false;
+    S.shuffleQueue={context:ticket.context,current:null,ids:shuffleOrder(ids)};
+    return playNextShuffled();
+  }catch(e){if(typeof console!=='undefined'&&console.warn)console.warn('[allowed-only] shuffle unavailable');return false}
+  finally{if(S.shuffleLoading===ticket)S.shuffleLoading=null}
+}
+function installShuffleControls(){
+  var d=w.document;if(!d||!d.addEventListener||S.shuffleEvents)return;
+  S.shuffleEvents=true;
+  function activate(e){
+    if(e.type==='keydown'&&e.key!=='Enter'&&e.keyCode!==13)return;
+    var node=e.type==='keydown'?d.activeElement:e.target;
+    var button=node&&node.closest&&node.closest('yt-button-container[aria-label="Shuffle"],button[aria-label="Shuffle"],[role="button"][aria-label="Shuffle"]');
+    var id=playlistRouteId();
+    if(!button||!button.closest('ytlr-entity-metadata-renderer')||!id||!S.shuffleControls.has(id))return;
+    e.preventDefault();e.stopImmediatePropagation();startPlaylistShuffle(id);
+  }
+  d.addEventListener('keydown',activate,true);d.addEventListener('click',activate,true);
+  d.addEventListener('ended',function(e){
+    var q=S.shuffleQueue,m=e.target;
+    if(!q||routeVideoId()!==q.current||!m||m.ended!==true||String(m.tagName).toUpperCase()!=='VIDEO')return;
+    if(playNextShuffled())e.stopImmediatePropagation();
+  },true);
+  if(w.addEventListener)w.addEventListener('hashchange',function(){
+    if(S.shuffleQueue&&routeVideoId()!==S.shuffleQueue.current)S.shuffleQueue=null;
+  });
+  d.addEventListener('visibilitychange',function(){if(d.hidden){S.shuffleQueue=null;S.shuffleLoading=null}});
+}
 function headers(h){var o={};try{var H=new w.Headers(h);H.forEach(function(v,k){o[k]=v});return o}catch(e){}if(obj(h))Object.keys(h).forEach(function(k){o[k]=h[k]});return o}
 async function capture(input,init){var u=url(input);if(!isapi(u))return null;cfg();S.key=S.key||u.searchParams.get('key');var h=headers(init&&init.headers||input&&input.headers);if(Object.keys(h).length)S.hdr=h;var t='';if(init&&typeof init.body=='string')t=init.body;else try{if(input&&input.clone)t=await input.clone().text()}catch(e){}var b=json(t);if(b&&b.context)S.ctx=S.ctx||b.context;return{u:u,b:b}}
 function apiurl(ep,base){var u=new URL('/youtubei/v1/'+ep,base||(w.location&&w.location.origin)||'https://www.youtube.com/');if(S.key)u.searchParams.set('key',S.key);return u.toString()}
@@ -1125,8 +1223,8 @@ function installMediaGuard(){try{
     nc.__ttMedia=1;U.createObjectURL=nc;
   }
 }catch(e){}}
-function guard(){if(!S.installed)return;try{if(typeof w.XMLHttpRequest=='function'){var q=w.XMLHttpRequest.prototype;if(q&&!q.__ttWrap){delete q.__ao;try{installXhr()}catch(e){S.armFail++}}else if(!S.xhrArmed&&S.arm){S.arm()}}if(typeof w.fetch=='function'&&(!w.fetch.__tt||!S.fetch0)){installFetch()}if(w.HTMLMediaElement)installMediaGuard()}catch(e){}}function install(){if(S.installed)return;S.installed=true;bridge();installFetch();installXhr();installMediaGuard();installRouteGate();cfg();renderStatus();watchStatus();watchMorningLifecycle();guard();if(typeof console!='undefined'&&console.log)console.log('[allowed-only] filter active');if(S.ctx)ensure()}
-w.__ttAllowedOnly={install:install,state:S,allowed:ok,configure:cfg,filterTree:filter,blockPlayerResponse:player,collectLikedVideoIds:liked,collectAllChannelIds:channels,collectGuideSubscriptionIds:guide,responseChannelId:responseChannelId,rememberChannelPageVideos:rememberChannelPageVideos,collectPlaylistIds:collectPlaylistIds,collectPlaylistVideoIds:collectPlaylistVideoIds,playlistItems:playlistItems,learnAccountPlaylistResponse:learnAccountPlaylistResponse,processApiPayload:payload,collectMusicLibraryVideoIds:collectMusicLibraryVideoIds,collectMusicCollectionVideoIds:collectMusicCollectionVideoIds,collectMusicCollectionBrowseIds:collectMusicCollectionBrowseIds,collectPurchasedVideoIds:collectPurchasedVideoIds,accountLibraries:accountLibraries,refreshRecentAccountLibrary:refreshRecentAccountLibrary,startBackgroundEnrichment:startBackgroundEnrichment,continuationTokens:cont,firstVideoId:vid,firstChannelId:authcid,discoverChannelId:cid,videoOwnerChannelId:vcid,addPageStyle:addPageStyle,BLOCK_REASON:REASON,statusText:statusText,renderStatus:renderStatus,statusTick:statusTick,guard:guard,routeVideoId:routeVideoId,mediaDecision:mediaDecision,installMediaGuard:installMediaGuard,verifyDirectVideo:verifyDirectVideo,gateDirectRoute:gateDirectRoute,installRouteGate:installRouteGate,retryDelaySchedule:retryDelaySchedule,bootWithRetry:bootWithRetry,filtapi:filtapi,collectChannelNames:collectChannelNames,tileShouldStay:tileShouldStay,sweepDom:sweepDom,collectMorningProgress:collectMorningProgress,validMorningHistory:validMorningHistory,publishMorningProgress:publishMorningProgress,morningStatusPayload:morningStatusPayload,morningProgressFresh:morningProgressFresh,refreshMorningProgressOnFocus:refreshMorningProgressOnFocus,requestMorningProgress:requestMorningProgress,morningHistoryForRun:morningHistoryForRun,writeMorningProgress:writeMorningProgress,writeMorningPlaying:writeMorningPlaying,publishMorningPlaying:publishMorningPlaying,setSchoolBannerLease:setSchoolBannerLease,setMorningStartupLease:setMorningStartupLease};return w.__ttAllowedOnly;
+function guard(){if(!S.installed)return;try{if(typeof w.XMLHttpRequest=='function'){var q=w.XMLHttpRequest.prototype;if(q&&!q.__ttWrap){delete q.__ao;try{installXhr()}catch(e){S.armFail++}}else if(!S.xhrArmed&&S.arm){S.arm()}}if(typeof w.fetch=='function'&&(!w.fetch.__tt||!S.fetch0)){installFetch()}if(w.HTMLMediaElement)installMediaGuard()}catch(e){}}function install(){if(S.installed)return;S.installed=true;bridge();installFetch();installXhr();installMediaGuard();installRouteGate();installShuffleControls();cfg();renderStatus();watchStatus();watchMorningLifecycle();guard();if(typeof console!='undefined'&&console.log)console.log('[allowed-only] filter active');if(S.ctx)ensure()}
+w.__ttAllowedOnly={install:install,state:S,allowed:ok,configure:cfg,filterTree:filter,blockPlayerResponse:player,collectLikedVideoIds:liked,collectAllChannelIds:channels,collectGuideSubscriptionIds:guide,responseChannelId:responseChannelId,rememberChannelPageVideos:rememberChannelPageVideos,collectPlaylistIds:collectPlaylistIds,collectPlaylistVideoIds:collectPlaylistVideoIds,playlistItems:playlistItems,addPlaylistShuffleControl:addPlaylistShuffleControl,shuffleOrder:shuffleOrder,startPlaylistShuffle:startPlaylistShuffle,learnAccountPlaylistResponse:learnAccountPlaylistResponse,processApiPayload:payload,collectMusicLibraryVideoIds:collectMusicLibraryVideoIds,collectMusicCollectionVideoIds:collectMusicCollectionVideoIds,collectMusicCollectionBrowseIds:collectMusicCollectionBrowseIds,collectPurchasedVideoIds:collectPurchasedVideoIds,accountLibraries:accountLibraries,refreshRecentAccountLibrary:refreshRecentAccountLibrary,startBackgroundEnrichment:startBackgroundEnrichment,continuationTokens:cont,firstVideoId:vid,firstChannelId:authcid,discoverChannelId:cid,videoOwnerChannelId:vcid,addPageStyle:addPageStyle,BLOCK_REASON:REASON,statusText:statusText,renderStatus:renderStatus,statusTick:statusTick,guard:guard,routeVideoId:routeVideoId,mediaDecision:mediaDecision,installMediaGuard:installMediaGuard,verifyDirectVideo:verifyDirectVideo,gateDirectRoute:gateDirectRoute,installRouteGate:installRouteGate,retryDelaySchedule:retryDelaySchedule,bootWithRetry:bootWithRetry,filtapi:filtapi,collectChannelNames:collectChannelNames,tileShouldStay:tileShouldStay,sweepDom:sweepDom,collectMorningProgress:collectMorningProgress,validMorningHistory:validMorningHistory,publishMorningProgress:publishMorningProgress,morningStatusPayload:morningStatusPayload,morningProgressFresh:morningProgressFresh,refreshMorningProgressOnFocus:refreshMorningProgressOnFocus,requestMorningProgress:requestMorningProgress,morningHistoryForRun:morningHistoryForRun,writeMorningProgress:writeMorningProgress,writeMorningPlaying:writeMorningPlaying,publishMorningPlaying:publishMorningPlaying,setSchoolBannerLease:setSchoolBannerLease,setMorningStartupLease:setMorningStartupLease};return w.__ttAllowedOnly;
 });
 
 ;(function(g){
