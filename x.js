@@ -1,6 +1,6 @@
 (function(g,f){var a=f(g||{});if(typeof module!='undefined'&&module.exports)module.exports=a;if(g&&g.document&&g.location)a.install()})(typeof window!='undefined'?window:globalThis,function(w){'use strict';
 if(w.__ttAllowedOnly)return w.__ttAllowedOnly;
-var PLAYER_BUILD='tv-router-8496b039-shuffle2';
+var PLAYER_BUILD='tv-router-8496b039-shuffle2-index';
 var S={liked:new Set,subs:new Set,playlist:new Set,savedPlaylists:new Set,savedPlaylistContinuations:new Set,savedLibraryContinuations:new Set,likedContinuations:new Set,pendingSavedPlaylists:new Set,playlistMembers:new Map,playlistTokenOwners:new Map,completePlaylists:new Set,playlistFingerprints:new Map,playlistChecked:new Map,likesJob:null,likesPollAt:0,likesChecked:0,shuffleControls:new Set,shuffleQueue:null,shuffleLoading:null,likedHead:null,likedComplete:false,librarySync:null,librarySyncAfter:0,music:new Set,purchased:new Set,accountVideos:new Set,v2c:new Map,ctx:null,key:null,hdr:{},ready:false,p:null,fetch0:null,installed:false,errors:[],retries:0,loggedIn:null,lastLoggedIn:null,stripped:0,booting:false,mediaGate:'pending',statusEl:null,statusWatcher:null,xhrArmed:false,arm:null,armFail:0,allowedNames:new Set,morningProgress:null,morningPlaying:null};
 var R={busy:false,pending:null,hash:null,installed:false};
 var REASON='Only videos you liked or videos from channels you subscribe to are available.';
@@ -1072,7 +1072,7 @@ function rebuildSavedMembership(){
     if(id!=='VLLL'&&S.savedPlaylists.has(id))m.forEach(function(v){S.playlist.add(v)});
   });
 }
-async function refreshSavedPlaylistIndex(env,context){
+async function readSavedPlaylistCards(env,context){
   var present=new Set;
   var indexPages=await optionalPages('browse',{browseId:'FElibrary',params:'FEplaylist_aggregation'},function(x){
     if(!libraryAccountCurrent(context)||!trusted(x))throw Error('saved playlist library unavailable');
@@ -1098,20 +1098,41 @@ async function refreshSavedPlaylistIndex(env,context){
     }).sort(function(a,b){return (S.playlistChecked.get(a)||0)-(S.playlistChecked.get(b)||0)})
       .slice(0,SAVED_PLAYLIST_CONCURRENCY).forEach(function(id){S.pendingSavedPlaylists.add(id)});
   }
+}
+// Long cold starts can take several phone-refresh intervals. Let one of the
+// existing workers re-read cards between lists, not after the entire backlog.
+// Reserve its slot through the metadata read. Never add a fourth worker.
+async function refreshSavedPlaylistIndex(env,context){
+  await readSavedPlaylistCards(env,context);
+  var nextCards=Date.now()+ACCOUNT_LIBRARY_SYNC_MS,readingCards=false;
+  if(!libraryAccountCurrent(context))return;
   var ids=Array.from(S.pendingSavedPlaylists),next=0;
   async function worker(){
     while(next<ids.length&&libraryAccountCurrent(context)){
+      if(!readingCards&&Date.now()>=nextCards&&!(w.document&&w.document.hidden)&&
+          !routeVideoId()&&!morningStartupLeaseLive()&&!schoolBannerLeaseLive()){
+        readingCards=true;
+        try{
+          await readSavedPlaylistCards(env,context);
+          if(!libraryAccountCurrent(context))return;
+          var queued=new Set(ids),fresh=[];
+          S.pendingSavedPlaylists.forEach(function(k){if(!queued.has(k))fresh.push(k)});
+          if(fresh.length)ids=ids.slice(0,next).concat(fresh,ids.slice(next));
+        }finally{readingCards=false;nextCards=Date.now()+ACCOUNT_LIBRARY_SYNC_MS}
+        continue;
+      }
       var id=ids[next++];
-      var currentMembers=new Set,stamp=S.playlistFingerprints.get(id);
+      if(!S.pendingSavedPlaylists.has(id)||!S.savedPlaylists.has(id))continue;
+      var currentMembers=new Set,stamp=S.playlistFingerprints.get(id),revision=revisionByList.get(id);
       var n=await optionalPages('browse',{browseId:id},function(x){
-        if(!libraryAccountCurrent(context)||!S.savedPlaylists.has(id)||!trusted(x))throw Error('saved playlist unavailable');
+        if(!libraryAccountCurrent(context)||!S.savedPlaylists.has(id)||stamp!==S.playlistFingerprints.get(id)||revision!==revisionByList.get(id)||!trusted(x))throw Error('saved playlist unavailable');
         var members=playlistItems(x);
         members.forEach(function(v){currentMembers.add(v)});
         rememberPlaylistPage(x,id,members,[]);
       },SAVED_PLAYLIST_PAGE_LIMIT,env.apiBase,'saved');
       // Keep failed or capped traversals pending for the next library refresh.
       if(n>0&&n<SAVED_PLAYLIST_PAGE_LIMIT&&libraryAccountCurrent(context)&&S.savedPlaylists.has(id)){
-        if(stamp!==S.playlistFingerprints.get(id))continue;
+        if(stamp!==S.playlistFingerprints.get(id)||revision!==revisionByList.get(id))continue;
         var old=S.playlistMembers.get(id);
         var removed=old&&old.size!==currentMembers.size;
         retirePages(id);S.playlistMembers.set(id,currentMembers);S.playlistChecked.set(id,Date.now());
