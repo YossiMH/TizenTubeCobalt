@@ -489,6 +489,66 @@ const tests = {
       mod.state.ctx=oldContext;mod.state.shuffleQueue=null;mod.state.shuffleLoading=null;
     }
   },
+  'shuffle-ready-on-later-page': () => {
+    reset();
+    const id='VLPLcaptured-owned', item='abcdefghijk';
+    const p=JSON.parse(JSON.stringify(capturedPlaylistVideoListPage));
+    const c=p.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content.twoColumnRenderer;
+    // First-page rows were filtered; the later page is known from a completed scan.
+    c.rightColumn.playlistVideoListRenderer.contents=[];
+    c.leftColumn={entityMetadataRenderer:{buttons:[]}};
+    mod.state.playlistMembers.set(id,new Set([item]));
+    mod.state.completePlaylists.add(id);
+    assert.strictEqual(mod.addPlaylistShuffleControl(p,{browseId:id}),false,'cached IDs do not grant access');
+    mod.state.liked.add(item);
+    mod.state.completePlaylists.delete(id);
+    assert.strictEqual(mod.addPlaylistShuffleControl(p,{browseId:id}),false,'do not trust a partial cached list alone');
+    mod.state.completePlaylists.add(id);
+    assert.strictEqual(mod.addPlaylistShuffleControl(p,{browseId:id}),true,'later approved members supply Shuffle');
+    assert.strictEqual(mod.addPlaylistShuffleControl(p,{browseId:id}),false);
+    assert.strictEqual(c.leftColumn.entityMetadataRenderer.buttons.length,1);
+  },
+  'shuffle-rebinds-after-tv-resume': async () => {
+    reset();
+    const oldContext=mod.state.ctx,oldRegistry=globalThis._yttv,oldLocation=globalThis.location;
+    const id='VLPLcaptured-owned',target='abcdefghijk',command={signalAction:{customAction:{action:'TT_APPROVED_SHUFFLE'}}};
+    const oldCalls=[],newCalls=[];
+    const first={resolveCommand(c){oldCalls.push(c);return 'old native'}};
+    const second={resolveCommand(c){newCalls.push(c);return 'new native'}};
+    try {
+      globalThis.location={href:'https://www.youtube.com/tv#/browse?c='+id,hash:'#/browse?c='+id};
+      globalThis._yttv={one:{instance:first}};
+      mod.state.ctx={client:{clientName:'TVHTML5'}};
+      mod.state.liked.add(target);mod.state.playlistMembers.set(id,new Set([target]));
+      mod.state.completePlaylists.add(id);mod.state.shuffleControls.add(id);
+      assert.strictEqual(mod.installShuffleResolver(),true);
+      // The shell survives but its command handler is replaced during resume.
+      globalThis._yttv.one.instance=second;
+      assert.strictEqual(mod.installShuffleResolver(),true);
+      assert.strictEqual(second.resolveCommand(command),true,'the visible handler must own Shuffle');
+      await Promise.resolve();await Promise.resolve();
+      assert.deepStrictEqual(newCalls,[{watchEndpoint:{videoId:target}}]);
+      assert.strictEqual(first.resolveCommand(command),true,'a retired handler may not start a second playback');
+      await Promise.resolve();await Promise.resolve();
+      assert.strictEqual(newCalls.length,1);
+      assert.strictEqual(first.resolveCommand({browseEndpoint:{}}),'old native','do not swallow other commands');
+      assert.strictEqual(oldCalls.length,1);
+      globalThis._yttv={other:{instance:first}};
+      assert.strictEqual(mod.installShuffleResolver(),true);
+      assert.strictEqual(first.resolveCommand(command),true);
+      await Promise.resolve();await Promise.resolve();
+      assert.deepStrictEqual(oldCalls[1],{watchEndpoint:{videoId:target}});
+      assert.strictEqual(newCalls.length,1);
+      globalThis._yttv={};
+      assert.strictEqual(mod.installShuffleResolver(),false);
+      assert.strictEqual(first.resolveCommand(command),true);
+      await Promise.resolve();await Promise.resolve();
+      assert.strictEqual(oldCalls.length,2);
+    } finally {
+      globalThis._yttv=oldRegistry;globalThis.location=oldLocation;
+      mod.state.ctx=oldContext;mod.state.shuffleQueue=null;mod.state.shuffleLoading=null;
+    }
+  },
   'playlist-membership': () => {
     reset();
     const memberships = mod.collectPlaylistVideoIds(playlistPage);

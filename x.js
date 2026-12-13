@@ -6,7 +6,7 @@ var REASON='Only videos you liked or videos from channels you subscribe to are a
 function statusText(){if(S.booting)return'Restricted YouTube - Loading your liked videos and subscriptions...';if(S.loggedIn===true&&(S.errors.length||!S.ready))return'Restricted YouTube - Protecting you: list unavailable, retrying';if(S.ready&&S.loggedIn===true)return'Restricted YouTube - Ready: '+S.liked.size+' liked, '+S.subs.size+' subscribed';if(S.loggedIn===false&&S.ready)return'Restricted YouTube - Signed out: all videos blocked';if(!S.ready)return'Restricted YouTube - Protecting you: list unavailable, retrying';return'Restricted YouTube - Starting...'}
 function addPageStyle(d,id,css){if(!d||!d.createElement)return null;try{if(d.getElementById){var old=d.getElementById(id);if(old)return old}}catch(e){}var st=d.createElement('style');st.id=id;if(st.setAttribute)st.setAttribute('id',id);try{var q=d.querySelector&&d.querySelector('style[nonce],script[nonce]'),n=q&&(q.nonce||(q.getAttribute&&q.getAttribute('nonce')));if(n&&st.setAttribute)st.setAttribute('nonce',n)}catch(e){}st.textContent=css;var r=d.head||d.body||d.documentElement;if(r&&r.appendChild)try{r.appendChild(st)}catch(e){}return st}
 function renderStatus(){var t=statusText(),d=w.document;if(!d||!d.createElement)return t;var e=S.statusEl;if(!e){addPageStyle(d,'tt-allowed-only-style','#tt-allowed-only-status{position:fixed;top:12px;right:12px;z-index:2147483647;padding:8px 12px;border-radius:8px;background:rgba(0,0,0,.82);color:#fff;font:600 18px/1.25 Arial,sans-serif;pointer-events:none;max-width:52vw;white-space:normal;text-align:left;box-shadow:0 2px 8px rgba(0,0,0,.45)}');e=d.createElement('div');S.statusEl=e;e.id='tt-allowed-only-status';if(e.setAttribute){e.setAttribute('id','tt-allowed-only-status');e.setAttribute('role','status')}e.textContent=t;var r=d.body||d.documentElement;if(r&&e.parentNode!==r&&r.appendChild)try{r.appendChild(e)}catch(x){}}else if(e.textContent!==t)e.textContent=t;return t}
-function statusTick(){try{cfg();guard();if(!S.ready&&S.ctx)ensure();renderStatus();pumpMorningHistoryRefresh();pumpMorningStatus();pumpAccountLibrarySync();if(!shuffleResolver||shuffleResolver.resolveCommand!==shuffleWrapper)installShuffleResolver()}catch(e){}}function watchStatus(){if(S.statusWatcher||typeof w.setInterval!='function')return;S.statusWatcher=w.setInterval(statusTick,1500)}
+function statusTick(){try{cfg();guard();if(!S.ready&&S.ctx)ensure();renderStatus();pumpMorningHistoryRefresh();pumpMorningStatus();pumpAccountLibrarySync();if(!activeShuffleResolver())installShuffleResolver()}catch(e){}}function watchStatus(){if(S.statusWatcher||typeof w.setInterval!='function')return;S.statusWatcher=w.setInterval(statusTick,1500)}
 function obj(x){return x&&typeof x=='object'}
 // Internal synchronous visitors only inspect the stack during the call.
 // Reuse it instead of allocating a complete path per field, even for scalars.
@@ -255,8 +255,11 @@ function addPlaylistShuffleControl(x,b){
   if(!playlistResponseMatches(c,id))return false;
   var header=c.leftColumn&&c.leftColumn.entityMetadataRenderer;
   if(!header)return false;
-  var ids=Array.from(playlistItems(c.rightColumn)).filter(function(v){return /^[\w-]{11}$/.test(v)&&ok(v)});
-  if(!ids.length)return false;
+  function eligible(v){return /^[\w-]{11}$/.test(v)&&ok(v)}
+  // The visible page may have no allowed rows. Use the same completed
+  // index as playback, never an unverified continuation or a saved ID alone.
+  var known=S.completePlaylists.has(id)&&S.playlistMembers.get(id);
+  if(!(known&&Array.from(known).some(eligible))&&!Array.from(playlistItems(c.rightColumn)).some(eligible))return false;
   var buttons=Array.isArray(header.buttons)?header.buttons:(header.buttons=[]);
   if(buttons.some(function(v){var a=v&&v.buttonRenderer;return a&&(a.icon&&a.icon.iconType==='SHUFFLE'||a.text&&a.text.simpleText==='Shuffle')}))return false;
   installShuffleResolver();
@@ -288,21 +291,34 @@ async function shuffleCandidates(id,context){
 }
 // Use the TV's native command dispatcher. A DOM click handler cannot reliably
 // precede the native button handler, and changing the hash alone does not navigate.
-var shuffleResolver=null,shuffleWrapper=null;
-function installShuffleResolver(){
-  if(shuffleResolver&&shuffleResolver.resolveCommand===shuffleWrapper)return true;
+var shuffleResolver=null,shuffleWrapper=null,shuffleKey=null,shuffleHandlers=new WeakMap;
+function activeShuffleResolver(){
   try{
-    var registry=w._yttv,instances=[];
+    var owner=w._yttv&&w._yttv[shuffleKey];
+    return !!(shuffleResolver&&owner&&owner.instance===shuffleResolver&&shuffleResolver.resolveCommand===shuffleWrapper);
+  }catch(e){return false}
+}
+function installShuffleResolver(){
+  if(activeShuffleResolver())return true;
+  shuffleKey=shuffleResolver=shuffleWrapper=null;
+  try{
+    var registry=w._yttv,instances=[],firstKey=null;
     if(!registry)return false;
     Object.keys(registry).forEach(function(k){
       var r=registry[k]&&registry[k].instance;
-      if(r&&typeof r.resolveCommand==='function'&&instances.indexOf(r)<0)instances.push(r);
+      if(r&&typeof r.resolveCommand==='function'&&instances.indexOf(r)<0){if(!instances.length)firstKey=k;instances.push(r)}
     });
     if(instances.length!==1)return false;
     var r=instances[0],original=r.resolveCommand;
+    // A TV shell resume can replace the dispatcher in the existing registry.
+    // Reuse our handler rather than stacking wrappers on a reattached instance.
+    if(shuffleHandlers.get(r)===original){
+      shuffleKey=firstKey;shuffleResolver=r;shuffleWrapper=original;return true;
+    }
     var wrapped=function(command,arg){
       var custom=command&&command.signalAction&&command.signalAction.customAction;
       if(custom&&custom.action==='TT_APPROVED_SHUFFLE'){
+        if(r!==shuffleResolver||wrapped!==shuffleWrapper||!activeShuffleResolver())return true;
         var id=playlistRouteId();
         if(id&&S.shuffleControls.has(id))startPlaylistShuffle(id);
         return true;
@@ -311,7 +327,8 @@ function installShuffleResolver(){
     };
     r.resolveCommand=wrapped;
     if(r.resolveCommand!==wrapped)return false;
-    shuffleResolver=r;shuffleWrapper=wrapped;return true;
+    shuffleHandlers.set(r,wrapped);
+    shuffleKey=firstKey;shuffleResolver=r;shuffleWrapper=wrapped;return true;
   }catch(e){return false}
 }
 function playNextShuffled(){
