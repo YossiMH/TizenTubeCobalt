@@ -37,6 +37,30 @@ class ServiceError(RuntimeError):
 STOP_MARKER = "operator-stop.json"
 
 
+# Match only the existing Guard's exact background RUN_COMMAND. An ordinary
+# shell caller keeps the original short, detached ensure contract.
+TERMUX_ENROLLED_CONFIG = Path(
+    "/data/data/com.termux/files/home/onn-policy-20261110/controller/supervision/service.json")
+TERMUX_APP_CMDLINE = b"com.termux"
+
+
+def is_termux_managed_task():
+    """The enrolled Termux app itself must be this task's same-UID parent."""
+    pid = os.getppid()
+    if pid <= 1:
+        return False
+    proc = Path("/proc") / str(pid)
+    try:
+        if proc.stat().st_uid != os.getuid():
+            return False
+        with (proc / "cmdline").open("rb") as stream:
+            parent = stream.read(64).partition(b"\x00")
+        # Do not promote an orphan or a caller after its parent has changed.
+        return parent[:2] == (TERMUX_APP_CMDLINE, b"\x00") and os.getppid() == pid
+    except OSError:
+        return False
+
+
 def mono():
     return time.monotonic()
 
@@ -319,12 +343,16 @@ class Supervisor:
                 if self.child is None and now >= self.next_start:
                     self.phase = Phase.WAITING_ADB
                     ready = self._adb_ready()
-                    if self.stop_requested.is_set():
+                    # A remote stop can create the durable marker while the
+                    # bounded readiness call holds this loop away from IPC.
+                    if self.stop_requested.is_set() or operator_stopped(directory):
+                        self.stop_requested.set()
                         break
                     if ready:
                         try:
                             self.child = OwnedChild(self.config.command())
-                            if self.stop_requested.is_set():
+                            if self.stop_requested.is_set() or operator_stopped(directory):
+                                self.stop_requested.set()
                                 self.child.stop(); self.child = None
                                 break
                             os.set_blocking(self.child.process.stdout.fileno(), False)
@@ -408,11 +436,17 @@ def recover_local_offline_transport(config, directory):
         return False
 
 
-def ensure(config, config_path, *, explicit_start=False):
+def supervisor_argv(config, config_path):
+    return [config.python, "-u", str(Path(__file__).resolve()),
+            "--config", str(config_path.resolve()), "run"]
+
+
+def ensure(config, config_path, *, explicit_start=False, termux_managed=False):
     """Restart missing supervision only; never launch or override a TV session.
 
     Safe for a separate Android liveness trigger or the boot hook. A live but
     unresponsive owner is reported, never killed or adopted from a cached PID.
+    A directly managed Termux task must remain alive, not fork and exit.
     """
     if config.activation != Activation.ENABLED:
         return {"schema": 1, "result": "disabled"}
@@ -448,8 +482,12 @@ def ensure(config, config_path, *, explicit_start=False):
             os.close(owner_lock)
         if operator_stopped(directory):
             return {"schema": 1, "result": "operator_stopped"}
+        if termux_managed and not explicit_start:
+            # Release ensure.lock before entering run(). Its own exclusive
+            # supervisor.lock still decides which request owns the controller.
+            return {"schema": 1, "result": "run_managed"}
         child = subprocess.Popen(
-            [config.python, "-u", str(Path(__file__).resolve()), "--config", str(config_path.resolve()), "run"],
+            supervisor_argv(config, config_path),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True, close_fds=True)
         deadline = mono() + 6
@@ -496,10 +534,19 @@ def main():
     elif args.command == "run":
         Supervisor(config, args.config).run()
     elif args.command in ("ensure", "start"):
-        result = ensure(config, args.config, explicit_start=args.command == "start")
-        print(json.dumps(result))
-        if result["result"] in ("start_failed", "owner_unresponsive"):
-            sys.exit(1)
+        manual_start = args.command == "start"
+        in_termux_task = (not manual_start and args.config == TERMUX_ENROLLED_CONFIG
+                          and is_termux_managed_task())
+        result = ensure(config, args.config, explicit_start=manual_start,
+                        termux_managed=in_termux_task)
+        if result["result"] == "run_managed":
+            # Keep the Termux-tracked PID but also keep the canonical run
+            # argv used by the device's stable process ownership verifier.
+            os.execv(config.python, supervisor_argv(config, args.config))
+        else:
+            print(json.dumps(result))
+            if result["result"] in ("start_failed", "owner_unresponsive"):
+                sys.exit(1)
     else:
         print(json.dumps(control(config, args.command)))
 

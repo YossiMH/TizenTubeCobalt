@@ -29,6 +29,122 @@ def configuration(directory):
 
 
 class SupervisionTests(unittest.TestCase):
+
+    def test_actual_termux_parent_is_required(self):
+        from unittest.mock import patch
+        from io import BytesIO
+        from types import SimpleNamespace
+
+        for uid, cmdline, parents, expected in [
+            (444, b"com.termux\0", [501, 501], True),
+            (445, b"com.termux\0", [501], False),
+            (444, b"com.termux:other\0", [501], False),
+            (444, b"com.termux", [501], False),
+            (444, b"com.termux\0", [501, 1], False),
+        ]:
+            with self.subTest(uid=uid, cmdline=cmdline, parents=parents):
+                with patch.object(service.os, "getppid", side_effect=parents), \
+                     patch.object(service.os, "getuid", return_value=444, create=True), \
+                     patch.object(service, "Path") as paths:
+                    (paths.return_value / "501").stat.return_value = SimpleNamespace(st_uid=uid)
+                    (paths.return_value / "501" / "cmdline").open.return_value = BytesIO(cmdline)
+                    self.assertEqual(expected, service.is_termux_managed_task())
+        with patch.object(service.os, "getppid", return_value=1):
+            self.assertFalse(service.is_termux_managed_task())
+        with patch.object(service.os, "getppid", return_value=501), \
+             patch.object(service, "Path") as paths:
+            (paths.return_value / "501").stat.side_effect = PermissionError
+            self.assertFalse(service.is_termux_managed_task())
+
+    def test_ingress_holds_the_original_termux_task_only(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        base = [str(MODULE), "--config", str(service.TERMUX_ENROLLED_CONFIG)]
+        cfg = SimpleNamespace(python=sys.executable)
+        for command, path, parent, result, run_managed, is_start in [
+            ("ensure", base[2], True, "run_managed", True, False),
+            ("ensure", base[2], True, "operator_stopped", False, False),
+            ("ensure", base[2], False, "started", False, False),
+            ("ensure", "/isolated/config.json", True, "started", False, False),
+            ("start", base[2], True, "started", False, True),
+        ]:
+            with self.subTest(command=command, path=path, parent=parent, result=result), \
+                 patch.object(service.sys, "argv", [base[0], "--config", path, command]), \
+                 patch.object(service, "load_config", return_value=cfg), \
+                 patch.object(service, "is_termux_managed_task", return_value=parent), \
+                 patch.object(service, "ensure", return_value={"result":result}) as ensure, \
+                 patch.object(service.os, "execv") as enter, \
+                 patch("builtins.print") as printed:
+                service.main()
+                mode = command == "ensure" and path == base[2] and parent
+                ensure.assert_called_once_with(cfg, Path(path),
+                    explicit_start=is_start, termux_managed=mode)
+                if run_managed:
+                    enter.assert_called_once_with(sys.executable,
+                        [sys.executable, "-u", str(MODULE.resolve()), "--config",
+                         str(Path(path).resolve()), "run"])
+                    printed.assert_not_called()
+                else:
+                    enter.assert_not_called()
+
+    def test_managed_request_uses_existing_ownership_and_does_not_fork(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        cfg = SimpleNamespace(activation=service.Activation.ENABLED, token_file="/fixture/token",
+                              supervisor_state="/fixture/supervision")
+        for case, result in [
+            ("fresh", "run_managed"), ("existing", "already_running"),
+            ("unresponsive", "owner_unresponsive"), ("operator_stop", "operator_stopped"),
+            ("locked", "start_in_progress"),
+        ]:
+            with self.subTest(case=case), \
+                 patch.object(service, "private_file"), \
+                 patch.object(service, "private_directory"), \
+                 patch.object(service, "operator_stopped", return_value=case == "operator_stop"), \
+                 patch.object(service, "recover_local_offline_transport"), \
+                 patch.object(service, "query_control") as query, \
+                 patch.object(service.os, "O_NOFOLLOW", 0, create=True), \
+                 patch.object(service.os, "open", side_effect=[7, 8]), \
+                 patch.object(service.os, "close"), \
+                 patch.object(service.fcntl, "flock") as flock, \
+                 patch.object(service.subprocess, "Popen") as fork:
+                if case != "existing":
+                    query.side_effect = FileNotFoundError
+                if case == "unresponsive":
+                    flock.side_effect = [None, BlockingIOError()]
+                if case == "locked":
+                    flock.side_effect = BlockingIOError
+                self.assertEqual(result, service.ensure(cfg, Path("/fixture/config"),
+                    termux_managed=True)["result"])
+                fork.assert_not_called()
+
+
+    def test_operator_stop_during_readiness_never_spawns_controller(self):
+        from unittest.mock import patch
+        self.require_unix_socket()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            value = configuration(directory)
+            token = root / "token"
+            token.write_text("test-only"); token.chmod(0o600)
+            value["activation"] = "enabled"
+            path = root / "config.json"
+            path.write_text(json.dumps(value)); path.chmod(0o600)
+            state = Path(value["supervisor_state"])
+            live = service.Supervisor(service.load_config(path), path)
+
+            def interrupted_readiness():
+                service.record_operator_stop(state)
+                return True
+
+            with patch.object(live, "_adb_ready", side_effect=interrupted_readiness) as ready, \
+                 patch.object(service, "OwnedChild") as child:
+                live.run()
+            ready.assert_called_once_with()
+            child.assert_not_called()
+            self.assertTrue(service.operator_stopped(state))
+            self.assertFalse((state / "supervisor.sock").exists())
+
     def test_reconnect_only_sole_enrolled_offline_transport(self):
         from types import SimpleNamespace
         from unittest.mock import patch
