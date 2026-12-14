@@ -1,6 +1,6 @@
 (function(g,f){var a=f(g||{});if(typeof module!='undefined'&&module.exports)module.exports=a;if(g&&g.document&&g.location)a.install()})(typeof window!='undefined'?window:globalThis,function(w){'use strict';
 if(w.__ttAllowedOnly)return w.__ttAllowedOnly;
-var PLAYER_BUILD='tv-router-8496b039-shuffle2-index-view';
+var PLAYER_BUILD='tv-router-8496b039-shuffle2-index-view-saves-r2';
 var S={liked:new Set,subs:new Set,playlist:new Set,savedPlaylists:new Set,savedPlaylistContinuations:new Set,savedLibraryContinuations:new Set,likedContinuations:new Set,pendingSavedPlaylists:new Set,playlistMembers:new Map,playlistTokenOwners:new Map,completePlaylists:new Set,playlistFingerprints:new Map,playlistChecked:new Map,likesJob:null,likesPollAt:0,likesChecked:0,shuffleControls:new Set,shuffleQueue:null,shuffleLoading:null,likedHead:null,likedComplete:false,librarySync:null,librarySyncAfter:0,music:new Set,purchased:new Set,accountVideos:new Set,v2c:new Map,ctx:null,key:null,hdr:{},ready:false,p:null,fetch0:null,installed:false,errors:[],retries:0,loggedIn:null,lastLoggedIn:null,stripped:0,booting:false,mediaGate:'pending',statusEl:null,statusWatcher:null,xhrArmed:false,arm:null,armFail:0,allowedNames:new Set,morningProgress:null,morningPlaying:null};
 var R={busy:false,pending:null,hash:null,installed:false};
 var REASON='Only videos you liked or videos from channels you subscribe to are available.';
@@ -258,6 +258,7 @@ function resetAccountLists(){
   S.likedHead=null;
   S.likedComplete=false;
   S.librarySync=null;
+  savedIndexJob=null;
   S.librarySyncAfter=0;
   S.music.clear();
   S.purchased.clear();
@@ -1138,14 +1139,15 @@ function rebuildSavedMembership(){
     if(id!=='VLLL'&&S.savedPlaylists.has(id))m.forEach(function(v){S.playlist.add(v)});
   });
 }
-async function readSavedPlaylistCards(env,context){
+async function readSavedPlaylistCards(env,current){
   var present=new Set;
   var indexPages=await optionalPages('browse',{browseId:'FElibrary',params:'FEplaylist_aggregation'},function(x){
-    if(!libraryAccountCurrent(context)||!trusted(x))throw Error('saved playlist library unavailable');
+    if(!current()||!trusted(x))throw Error('saved playlist library unavailable');
     collectPlaylistIds(x,present);learnSavedPlaylistIds(x);
   },8,env.apiBase,'saved');
-  // Only a completed account index may revoke a saved-list permission.
-  if(indexPages>0&&indexPages<8&&libraryAccountCurrent(context)){
+  // Authorization is owned by the current scan even if a login transition
+  // reuses the same signed-in context object.
+  if(indexPages>0&&indexPages<8&&current()){
     retirePages('FElibrary');
     var removed=false;
     S.savedPlaylists.forEach(function(id){
@@ -1165,39 +1167,56 @@ async function readSavedPlaylistCards(env,context){
       .slice(0,SAVED_PLAYLIST_CONCURRENCY).forEach(function(id){S.pendingSavedPlaylists.add(id)});
   }
 }
-// Long cold starts can take several phone-refresh intervals. Let one of the
-// existing workers re-read cards between lists, not after the entire backlog.
-// Reserve its slot through the metadata read. Never add a fourth worker.
-async function refreshSavedPlaylistIndex(env,context){
-  await readSavedPlaylistCards(env,context);
+// Re-read the account's saved cards even if the only remaining worker is
+// stuck deep in an older list. Reuse a free slot in the same three-worker
+// scan; do not wait for the whole list or turn the refresh into a render gate.
+var savedIndexJob=null;
+function refreshSavedPlaylistIndex(env,context){
+  if(savedIndexJob&&savedIndexJob.context===context)return savedIndexJob.done;
+  var scan={context:context,kick:null};
+  savedIndexJob=scan;
+  var done=scan.done=Promise.resolve().then(function(){return runSavedPlaylistIndex(env,scan)});
+  function clear(){if(savedIndexJob===scan)savedIndexJob=null}
+  done.then(clear,clear);
+  return done;
+}
+async function runSavedPlaylistIndex(env,scan){
+  var context=scan.context,active=new Set,failure=null;
+  function current(){return savedIndexJob===scan&&libraryAccountCurrent(context)}
+  if(!current())return;
+  await readSavedPlaylistCards(env,current);
   var nextCards=Date.now()+ACCOUNT_LIBRARY_SYNC_MS,readingCards=false;
-  if(!libraryAccountCurrent(context))return;
+  if(!current())return;
   var ids=Array.from(S.pendingSavedPlaylists),next=0;
+  function cardsDue(){
+    return current()&&!readingCards&&Date.now()>=nextCards&&!(w.document&&w.document.hidden)&&
+      !routeVideoId()&&!morningStartupLeaseLive()&&!schoolBannerLeaseLive();
+  }
   async function worker(){
-    while(next<ids.length&&libraryAccountCurrent(context)){
-      if(!readingCards&&Date.now()>=nextCards&&!(w.document&&w.document.hidden)&&
-          !routeVideoId()&&!morningStartupLeaseLive()&&!schoolBannerLeaseLive()){
+    while(current()){
+      if(cardsDue()){
         readingCards=true;
         try{
-          await readSavedPlaylistCards(env,context);
-          if(!libraryAccountCurrent(context))return;
+          await readSavedPlaylistCards(env,current);
+          if(!current())return;
           var queued=new Set(ids),fresh=[];
           S.pendingSavedPlaylists.forEach(function(k){if(!queued.has(k))fresh.push(k)});
           if(fresh.length)ids=ids.slice(0,next).concat(fresh,ids.slice(next));
         }finally{readingCards=false;nextCards=Date.now()+ACCOUNT_LIBRARY_SYNC_MS}
         continue;
       }
+      if(next>=ids.length)return;
       var id=ids[next++];
       if(!S.pendingSavedPlaylists.has(id)||!S.savedPlaylists.has(id))continue;
       var currentMembers=new Set,stamp=S.playlistFingerprints.get(id),revision=revisionByList.get(id);
       var n=await optionalPages('browse',{browseId:id},function(x){
-        if(!libraryAccountCurrent(context)||!S.savedPlaylists.has(id)||stamp!==S.playlistFingerprints.get(id)||revision!==revisionByList.get(id)||!trusted(x))throw Error('saved playlist unavailable');
+        if(!current()||!S.savedPlaylists.has(id)||stamp!==S.playlistFingerprints.get(id)||revision!==revisionByList.get(id)||!trusted(x))throw Error('saved playlist unavailable');
         var members=playlistItems(x);
         members.forEach(function(v){currentMembers.add(v)});
         rememberPlaylistPage(x,id,members,[]);
       },SAVED_PLAYLIST_PAGE_LIMIT,env.apiBase,'saved');
       // Keep failed or capped traversals pending for the next library refresh.
-      if(n>0&&n<SAVED_PLAYLIST_PAGE_LIMIT&&libraryAccountCurrent(context)&&S.savedPlaylists.has(id)){
+      if(n>0&&n<SAVED_PLAYLIST_PAGE_LIMIT&&current()&&S.savedPlaylists.has(id)){
         if(stamp!==S.playlistFingerprints.get(id)||revision!==revisionByList.get(id))continue;
         var old=S.playlistMembers.get(id);
         var removed=old&&old.size!==currentMembers.size;
@@ -1208,7 +1227,18 @@ async function refreshSavedPlaylistIndex(env,context){
       }
     }
   }
-  await Promise.all(ids.slice(0,SAVED_PLAYLIST_CONCURRENCY).map(worker));
+  function startWorker(){
+    var task=Promise.resolve().then(worker).catch(function(error){failure=failure||error});
+    active.add(task);
+    task.then(function(){active.delete(task)});
+  }
+  scan.kick=function(){
+    if(active.size&&active.size<SAVED_PLAYLIST_CONCURRENCY&&cardsDue())startWorker();
+  };
+  var initial=Math.min(ids.length,SAVED_PLAYLIST_CONCURRENCY);
+  for(var i=0;i<initial;i++)startWorker();
+  while(active.size)await Promise.race(active);
+  if(failure)throw failure;
 }
 function ownLibrarySync(tasks){
   var job=Promise.allSettled(tasks);
@@ -1259,6 +1289,7 @@ function refreshRecentAccountLibrary(env){
   var context=S.ctx;
   if(S.librarySync){
     if(Date.now()>=S.likesPollAt)syncLikes(env,context,false);
+    if(savedIndexJob&&savedIndexJob.context===context&&savedIndexJob.kick)savedIndexJob.kick();
     return S.librarySync;
   }
   return ownLibrarySync([
