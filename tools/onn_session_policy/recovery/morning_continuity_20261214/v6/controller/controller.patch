@@ -1,0 +1,407 @@
+--- a/tools/onn_session_policy/onn_session_policy/controller.py
++++ b/tools/onn_session_policy/onn_session_policy/controller.py
+@@ -13,6 +13,7 @@
+ from .native_protocol import LeasePhase, observer_live as native_observer_live, recovery_ready as native_recovery_ready
+ from .recovery_state import RecoveryStateStore
+ from .voice_gate import VoicePowerGate, VoiceGateError
++from .guard_continuity import Rebind as SignedMorningRebind, Decision as GuardRebindDecision, Media as GuardRebindMedia
+ from .diagnostic_recovery import (DiagnosticPhase, DiagnosticRecoveryGrant, parse_arm_request,
+     arm_allowed as diagnostic_arm_allowed, claim_allowed as diagnostic_claim_allowed,
+     revocation_reason as diagnostic_revocation_reason)
+@@ -141,6 +142,11 @@
+     def _load_recovery_hold(self, startup=False):
+         self._topology_resume = None
+         self._topology_first_sample = None
++        self._guard_reported_morning_rebind = None
++        self._guard_rebind_request = None
++        self._guard_rebind_ack = None
++        self._guard_replacement_hold = None
++        self._guard_rebinding_reported = False
+         storage = RecoveryStorage.READY
+         try:
+             hold = self.recovery_store.read()
+@@ -150,12 +156,18 @@
+         if startup:
+             # A missing/previously cleared record cannot prove that the previous
+             # process did not die after a failed hold write. Starting a process
+-            # therefore never resumes an already-existing run's recovery.
++            # therefore never resumes an already-existing run's general recovery.
++            # Only a separate Guard-owned continuation can qualify one signed startup,
++            # and only if the *actual* disk had no hold. Do not clear/write the disk here.
++            allow_guard_query = storage == RecoveryStorage.READY and hold is None
+             hold = RecoveryHold(hold.run_id if hold is not None else None,
+                 max(self._started_wall_ms, hold.since_wall_ms if hold is not None else 0),
+                 "controller_restart")
++            if allow_guard_query:
++                self._guard_replacement_hold = hold
+         self.state = replace(self.state, recovery_hold=hold, recovery_storage=storage,
+-                             diagnostic_grant=None if startup else self.state.diagnostic_grant)
++                             diagnostic_grant=None if startup else self.state.diagnostic_grant,
++                              morning_rebind_quarantined=False if startup else self.state.morning_rebind_quarantined)
+ 
+     def _save_recovery_hold(self, hold):
+         try:
+@@ -303,8 +315,116 @@
+             self.state = replace(self.state, recovery_hold=None)
+             log("recovery_resumed", reason="new_scheduled_run", session_id=self.state.snapshot.session.id)
+ 
++    @staticmethod
++    def _guard_boot_ms():
++        return time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000
++
++    def _maybe_rebind_replaced_controller(self):
++        """Don't erase the restart fence. Qualify only the already-authenticated signed epoch."""
++        if (self._guard_rebinding_reported or self._guard_rebind_request is not None
++                or self._guard_replacement_hold is None
++                or self.state.recovery_hold != self._guard_replacement_hold
++                or self.state.recovery_storage != RecoveryStorage.READY
++                or self.config.recovery_mode != RecoveryMode.ENABLED
++                or self.stop_requested.is_set() or getattr(time, "CLOCK_BOOTTIME", None) is None):
++            return
++        snap = self.state.snapshot
++        if (self.state.availability != Availability.LIVE or snap is None
++                or not 0 <= mono_ms()-self.state.fetched_at_ms <= STATUS_MAX_AGE_MS
++                or self.state.intent != Intent.NONE
++                or self.state.posted_generation != self.state.phone_generation
++                or self.state.fault_fence != FaultFence.CLEAR
++                or not observer_fresh(self.state, mono_ms())
++                or self.guard.phase != GuardPhase.RUNNING
++                or not native_recovery_ready(self.guard.monitor, mono_ms())
++                or self.guard.monitor.lease != LeasePhase.ARMED
++                or not self.guard.monitor.physical_grabs
++                or not self._same_signed_startup(snap)):
++            return
++        w = snap.morning_witness
++        if w is None or w.start_wall_ms >= self._started_wall_ms:
++            return  # The ordinary signed *new* startup path owns these cases.
++        try:
++            t = SignedMorningRebind.start(w, snap.session.id, self._guard_boot_ms(), wall_ms(),
++                    self.guard.monitor.topology_generation, "owned_controller_replaced",
++                    ordinary_startup_already_authenticated=True, existing_operator_stop=False,
++                    controller_phone_intent_clear=True)
++        except OSError:
++            return
++        if t is None:
++            return
++        self._guard_rebinding_reported = True
++        self._guard_reported_morning_rebind = t
++        self._guard_rebind_request = (t, "owned_controller_replaced")
++        self._guard_rebind_ack = None
++        self.state = replace(self.state, morning_rebind_quarantined=True)
++        self.status_wakeup.set()
++        log("morning_rebind_quarantine", reason="owned_controller_replaced")
++
++    @staticmethod
++    def _same_signed_startup(snapshot):
++        banner = snapshot.school_banner
++        grant = snapshot.startup_authentication
++        return (snapshot.session.phase == Phase.MORNING_STARTING
++                and snapshot.rollout == Rollout.ENABLED
++                and snapshot.session_mode == SessionMode.SCHEDULED
++                and banner is not None and banner.scheduled_admission and banner.phase == "starting"
++                and snapshot.session.id == banner.run_id
++                and snapshot.authentication == Authentication.CLEAR
++                and grant is not None and grant.run_id == snapshot.session.id
++                and grant.state == StartupGrantState.SUCCEEDED)
++
++    def _inspect_signed_guard_rebind(self, generation, reason):
++        """Describe a known phone-only input change in Android's own BOOTTIME domain."""
++        snapshot = self.state.snapshot
++        if (snapshot is None or snapshot.morning_witness is None or self.stop_requested.is_set()
++                or self.config.recovery_mode != RecoveryMode.ENABLED
++                or getattr(time,"CLOCK_BOOTTIME", None) is None):
++            self._guard_reported_morning_rebind = None
++            return
++        prior = self._guard_reported_morning_rebind
++        try:
++            now = time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000
++        except OSError:
++            self._guard_reported_morning_rebind = None
++            return
++        if prior is not None:
++            self._guard_reported_morning_rebind = prior.changed(reason,generation,now)
++            return
++        self._guard_reported_morning_rebind = SignedMorningRebind.start(
++            snapshot.morning_witness, snapshot.session.id, now, wall_ms(), generation, reason,
++            ordinary_startup_already_authenticated=self._same_signed_startup(snapshot),
++            existing_operator_stop=self.stop_requested.is_set(),
++            controller_phone_intent_clear=(self.state.intent == Intent.NONE
++                and self.state.posted_generation >= self.state.phone_generation))
++        if self._guard_reported_morning_rebind is not None:
++            log("guard_morning_rebind_witness", result="retained_only_as_quarantine_evidence", reason=reason)
++
+     async def on_native_recovery_suspended(self, generation, reason):
+         # Called by the ordered native reader before later phone keys/statuses.
++        self._inspect_signed_guard_rebind(generation,reason)
++        ticket = self._guard_reported_morning_rebind
++        if (ticket is not None and reason in ("phone_device_removed","phone_device_added")
++                and self.state.intent == Intent.NONE
++                and self.state.fault_fence == FaultFence.CLEAR
++                and self.guard.monitor.protocol_version == 4
++                and self.guard.monitor.lease == LeasePhase.ARMED
++                and bool(self.guard.monitor.physical_grabs)):
++            # Physical protection continues. This freezes every generic recovery path without
++            # discarding the original signed epoch or altering the pre-existing durable hold.
++            # The Guard's independently attested Android input path must still let a phone veto.
++            prior = self._guard_rebind_request
++            if prior is not None and prior[1] == "owned_controller_replaced" and self._guard_rebind_ack is None:
++                reason = "owned_controller_replaced"
++            self.state = replace(self.state,morning_rebind_quarantined=True)
++            self._guard_rebind_request = (ticket,reason)
++            self._guard_rebind_ack = None
++            if self.recovery_task is not None:
++                self.recovery_task.cancel()
++            self.status_wakeup.set()
++            log("morning_rebind_quarantine",reason=reason)
++            return
++        self._clear_signed_guard_rebind()
+         self._revoke_diagnostic("topology_changed")
+         # No await may precede this fence or cancellation.
+         prior = self._topology_resume
+@@ -340,6 +460,9 @@
+         # Updating the fence and cancelling in-flight owned commands happens
+         # before waiting for POST /event, even while status GET is in flight.
+         if self.state != old:
++            # A real key supersedes any phone-node-only quarantine. begin_phone_key has
++            # already made ordinary automatic recovery ineligible.
++            self._clear_signed_guard_rebind()
+             self._topology_resume = self._topology_first_sample = None
+             if self.recovery_task is not None:
+                 self.recovery_task.cancel()
+@@ -373,6 +496,7 @@
+         self.guard_wakeup.set()
+ 
+     def _provenance_gap(self, reason):
++        self._clear_signed_guard_rebind()
+         self._topology_resume = self._topology_first_sample = None
+         self._revoke_diagnostic("observer_lost")
+         if self.state.fault_fence != FaultFence.STOP_REQUIRED or self.state.observer != Observer.LOST:
+@@ -840,9 +964,46 @@
+             # A prior cached history sample independently expires after three seconds.
+             log("morning_history_transport_unavailable")
+ 
++
++    async def _keep_quarantined_player_closed(self):
++        request=self._guard_rebind_request
++        if request is None or not self.state.morning_rebind_quarantined:return
++        def owned():
++            snap=self.state.snapshot
++            return (self._guard_rebind_request is request and self.state.morning_rebind_quarantined
++                    and self.state.intent==Intent.NONE and self.state.fault_fence==FaultFence.CLEAR
++                    and snap is not None and snap.session.id==request[0].admitted.epoch
++                    and not self.stop_requested.is_set())
++        try:
++            async with self._media_lock:
++                if not owned() or not await self.debugger_forward.ensure(mono_ms()) or not owned():return
++                expiry=min(wall_ms()+12_000,request[0].admitted.deadline_wall_ms)
++                if expiry<=wall_ms():return
++                witness=self.state.snapshot.morning_witness
++                exact=(witness.selected_video if witness is not None
++                        and witness.epoch==request[0].admitted.epoch
++                        and witness.process_incarnation==request[0].admitted.process_incarnation
++                        and witness.paired_input_sequence==witness.paired_at_admission
++                        and witness.first_dispatch_reserved and not witness.stop else "") or ""
++                # Only Guard's already-reserved exact episode may survive the temporary lease.
++                # Until then an empty ID protects the player without launching anything.
++                if await self._run_cdp(self.media.set_morning_startup,expiry,exact):
++                    self._startup_lease_armed=True
++                    self._startup_lease_owner=request[0].admitted.epoch
++                    if not owned() and self._startup_lease_owner==request[0].admitted.epoch:
++                        await self._run_cdp(self.media.set_morning_startup,0,"")
++                        self._startup_lease_owner=None
++                        self._startup_lease_armed=False
++        except (AdapterError,OSError,ValueError,asyncio.TimeoutError):
++            log("morning_rebind_player_lease_unavailable")
++
+     async def _morning_startup_loop(self):
+         while not self.stop_requested.is_set():
+             cycle = mono_ms()
++            if self.state.morning_rebind_quarantined:
++                await self._keep_quarantined_player_closed()
++                await self._pause(max(0.05,2-(mono_ms()-cycle)/1000))
++                continue
+             if self._startup_lease_armed and self._morning_window() is None:
+                 # Install an actual-end/fallback school lease before releasing warmup.
+                 await self._update_school_lease()
+@@ -978,10 +1139,181 @@
+             self._topology_resume = self._topology_first_sample = None
+             log("recovery_resumed", reason="settled_topology_active_session", session_id=identity)
+ 
++
++    def _clear_signed_guard_rebind(self):
++        self._guard_reported_morning_rebind = None
++        self._guard_rebind_request = self._guard_rebind_ack = None
++        if self.state.morning_rebind_quarantined:
++            self.state = replace(self.state,morning_rebind_quarantined=False)
++
++    def _abandon_signed_guard_rebind(self,reason):
++        # Preserve ordinary fallback. Never return generic recovery authority on a failed proof.
++        self._revoke_diagnostic(reason)
++        self.state = suspend_recovery(self.state,wall_ms(),"topology_generation_advanced")
++        self._save_recovery_hold(self.state.recovery_hold)
++        self._clear_signed_guard_rebind()
++        self.status_wakeup.set()
++
++    async def _check_signed_guard_rebind(self):
++        request=self._guard_rebind_request
++        if request is None:
++            return
++        ticket,cause=request
++        scope=ticket.admitted
++        def still():
++            snap=self.state.snapshot
++            return (self._guard_rebind_request is request and self.state.morning_rebind_quarantined
++                    and not self.stop_requested.is_set()
++                    and self.state.availability==Availability.LIVE
++                    and snap is not None and snap.session.id==scope.epoch
++                    and self._same_signed_startup(snap)
++                    and self.state.intent==Intent.NONE and self.state.posted_generation==self.state.phone_generation
++                    and self.state.fault_fence==FaultFence.CLEAR
++                    and self.state.recovery_storage==RecoveryStorage.READY
++                    and self.guard.phase==GuardPhase.RUNNING
++                    and self.guard.monitor.lease==LeasePhase.ARMED
++                    and bool(self.guard.monitor.physical_grabs)
++                    and self.guard.monitor.topology_generation==ticket.generation
++                    and wall_ms()<scope.deadline_wall_ms)
++        if not still():
++            # A genuine key/fault may have retired this request while work was queued.
++            if self._guard_rebind_request is request:
++                self._abandon_signed_guard_rebind("guard_morning_scope_ended")
++            return
++        def send_fields(event_type):
++            return {"type":event_type,"run_id":scope.epoch,"original_deadline_wall_ms":scope.deadline_wall_ms,
++                    "guard_incarnation":scope.process_incarnation,"topology_generation":ticket.generation}
++        def answer_for_scope(v):
++            return (isinstance(v,dict) and v.get("ok") is True and v.get("epoch")==scope.epoch
++                    and v.get("scope_cutoff_wall_ms")==scope.deadline_wall_ms)
++
++        try:
++            if self._guard_rebind_ack is None or self._guard_rebind_ack[0] is not request:
++                payload=send_fields("morning_rebind_suspend")
++                payload["source_change"]=cause
++                answer=await self.client.event(payload)
++                if not still(): return
++                guard_since=(answer.get("native_quiet_anchor_elapsed_ms") if isinstance(answer,dict) else None)
++                now=self._guard_boot_ms()
++                if (not answer_for_scope(answer) or answer.get("result")!="keep_lock_and_wait"
++                        or type(guard_since) is not int or not scope.admission_android_elapsed_ms<=guard_since<=now):
++                    self._abandon_signed_guard_rebind("guard_morning_pause_declined")
++                    return
++                self._guard_rebind_ack=(request,max(guard_since,ticket.last_change_android_elapsed_ms))
++            quiet=self._guard_rebind_ack[1]
++            if self._guard_boot_ms()-quiet<8000 or not native_recovery_ready(self.guard.monitor,mono_ms()):
++                return
++            if not await self.guard.recovery_barrier(timeout=2.0) or not still(): return
++            canonical=await self.client.status()
++            if (not still() or not self._same_signed_startup(canonical)
++                    or canonical.session.id!=scope.epoch
++                    or canonical.foreground_package!=self.config.player_package):
++                return
++            w=canonical.morning_witness
++            if w is None: return
++
++            if not await self.debugger_forward.ensure(mono_ms()) or not still(): return
++            # The two actual samples must be in one observation cycle. The regular four-
++            # second poll is intentionally slower than the freshness limit on recovery proof.
++            async with self._media_lock:
++                if not still(): return
++                async def sample():
++                    playback=(await self._run_cdp(self.media.sample) if w.selected_video is not None else None)
++                    idle=(await self._run_cdp(self.media.startup_idle_evidence)
++                          if playback is None else False)
++                    return playback,idle
++                first=await sample()
++                await asyncio.sleep(.25)
++                if not still(): return
++                second=await sample()
++            if not still(): return
++            idle_stamp=self._guard_boot_ms()
++            if first[1] is True and second[1] is True:
++                media,actual_video,representation=GuardRebindMedia.NO_PLAYBACK_VERIFIED,None,"NO_PLAYBACK_CONFIRMED"
++            elif advancing_playback(first[0],second[0],w.selected_video,wall_ms()-3000,wall_ms()):
++                media,actual_video,representation=GuardRebindMedia.EXACT_ADVANCING,w.selected_video,"EXACT_ADVANCING"
++            else:
++                return  # Paused, other media, missing forward/telemetry: no launch.
++            if not await self.guard.recovery_barrier(timeout=2.0) or not still(): return
++            native_at=self._guard_boot_ms()
++            selected=ticket.decide(w,wall_ms=wall_ms(),android_elapsed_ms=native_at,
++                    observed_topology_generation=self.guard.monitor.topology_generation,
++                    settled_android_elapsed_ms=quiet,native_sample_android_elapsed_ms=native_at,
++                    ordered_native_drain=True,current_phone_intent_clear=self.state.intent==Intent.NONE,
++                    operator_stopped=False,media=media,media_android_elapsed_ms=idle_stamp,actual_video=actual_video)
++            if selected==GuardRebindDecision.STOP_THIS_EPOCH:
++                self._abandon_signed_guard_rebind("guard_morning_continuity_denied")
++                return
++            expected={
++                GuardRebindDecision.READ_SCOPED_HISTORY:"read_history",
++                GuardRebindDecision.OBSERVE_CONFIRMED_PLAYBACK:"observe_running",
++                GuardRebindDecision.ASK_GUARD_TO_DISPATCH:"dispatch_exact_episode_once",
++            }.get(selected)
++            if expected is None: return
++            payload=send_fields("morning_rebind_consider")
++            payload.update({"observed_media":representation,"actual_video":actual_video or "",
++               "ordered_native_drain_clear":True,"operator_stopped":False,
++               "native_settled_since_elapsed_ms":quiet,"native_sample_android_elapsed_ms":native_at,
++               "media_sample_android_elapsed_ms":idle_stamp,"paired_input_sequence":w.paired_navigation_sequence})
++            answer=await self.client.event(payload)
++            if not still():return
++            if not answer_for_scope(answer) or answer.get("result")!=expected:return
++            if selected==GuardRebindDecision.READ_SCOPED_HISTORY:
++                # Separate lane: this call cannot renew authentication, clear a hold,
++                # trigger CEC/launch, or hand off an ordinary recovery ticket.
++                banner=canonical.school_banner
++                ids=(banner.run_id,banner.started_at_ms,banner.startup_deadline_ms)
++                async with self._media_lock:
++                    if not still(): return
++                    history=await self._run_cdp(self.media.morning_history,*ids)
++                if (not still() or not await self.guard.recovery_barrier(timeout=2.0)
++                        or not still() or history["state"]!="ready"):
++                    return
++                got=await self.client.event({"type":"morning_history","run_id":ids[0],"started_at_ms":ids[1],
++                    "deadline_ms":ids[2],"sample_wall_ms":wall_ms(),"state":"ready","progress":history["progress"]})
++                if still() and isinstance(got,dict) and got.get("ok") is True:
++                    await self.client.event(send_fields("morning_rebind_history_ready"))
++                    log("morning_rebind_continued",result="signed_history_only")
++            elif selected==GuardRebindDecision.OBSERVE_CONFIRMED_PLAYBACK:
++                # Signed Guard already owns this player. Only report, never reopen.
++                await self.client.event({**second[0].event(),"run_id":scope.epoch})
++                if still():
++                    self._clear_signed_guard_rebind()
++                    self.status_wakeup.set()
++                log("morning_rebind_continued",result="observed_existing_player")
++            else:
++                # The Guard atomically reserved that action. A timeout is not permission
++                # to retry it; the next cycle only reads the current Guard/media evidence.
++                log("morning_rebind_continued",result="guard_dispatched_reserved_episode")
++        except (AdapterError,OSError,ValueError,asyncio.TimeoutError):
++            return
++
++
++    async def _publish_authenticated_player_clock(self):
++        snap=self.state.snapshot
++        if (snap is None or snap.foreground_package!=self.config.player_package
++                or self.state.availability != Availability.LIVE
++                or not 0 <= mono_ms()-self.state.fetched_at_ms <= STATUS_MAX_AGE_MS
++                or not snap.morning_player_clock):
++            return
++        record=dict(snap.morning_player_clock)
++        if not 0 <= wall_ms()-record["sampled_ms"] <= 4500:return
++        try:
++            async with self._media_lock:
++                if not await self.debugger_forward.ensure(mono_ms()):return
++                if self.state.snapshot is not snap:return
++                await self._run_cdp(self.media.send_morning_clock_projection,record)
++        except (AdapterError,OSError,ValueError,asyncio.TimeoutError):
++            # Never make a local exception on missing data. The enrolled player falls back closed.
++            return
++
+     async def _observe_loop(self):
+         while not self.stop_requested.is_set():
+             self._reconcile_diagnostic()
++            self._maybe_rebind_replaced_controller()
++            await self._check_signed_guard_rebind()
+             cycle_started = mono_ms()
++            await self._publish_authenticated_player_clock()
+             await self._update_school_lease()
+             session = live_session(self.state, mono_ms(), wall_ms())
+             waiting = school_waiting_context_allowed(self.state, mono_ms(), wall_ms())

@@ -1,0 +1,126 @@
+--- a/x.js
++++ b/x.js
+@@ -4,10 +4,10 @@
+ var S={liked:new Set,subs:new Set,playlist:new Set,savedPlaylists:new Set,savedPlaylistContinuations:new Set,savedLibraryContinuations:new Set,likedContinuations:new Set,pendingSavedPlaylists:new Set,playlistMembers:new Map,playlistTokenOwners:new Map,completePlaylists:new Set,playlistFingerprints:new Map,playlistChecked:new Map,likesJob:null,likesPollAt:0,likesChecked:0,shuffleControls:new Set,shuffleQueue:null,shuffleLoading:null,likedHead:null,likedComplete:false,librarySync:null,librarySyncAfter:0,music:new Set,purchased:new Set,accountVideos:new Set,v2c:new Map,ctx:null,key:null,hdr:{},ready:false,p:null,fetch0:null,installed:false,errors:[],retries:0,loggedIn:null,lastLoggedIn:null,stripped:0,booting:false,mediaGate:'pending',statusEl:null,statusWatcher:null,xhrArmed:false,arm:null,armFail:0,allowedNames:new Set,morningProgress:null,morningPlaying:null};
+ var R={busy:false,pending:null,hash:null,installed:false};
+ var REASON='Only videos you liked or videos from channels you subscribe to are available.';
+-function statusText(){if(S.booting)return'Restricted YouTube - Loading your liked videos and subscriptions...';if(S.loggedIn===true&&(S.errors.length||!S.ready))return'Restricted YouTube - Protecting you: list unavailable, retrying';if(S.ready&&S.loggedIn===true)return'Restricted YouTube - Ready: '+S.liked.size+' liked, '+S.subs.size+' subscribed';if(S.loggedIn===false&&S.ready)return'Restricted YouTube - Signed out: all videos blocked';if(!S.ready)return'Restricted YouTube - Protecting you: list unavailable, retrying';return'Restricted YouTube - Starting...'}
++function statusText(){if(morningMaintenanceNoticeLive())return'Testing morning playback. The remote may be temporarily limited.';if(S.booting)return'Restricted YouTube - Loading your liked videos and subscriptions...';if(S.loggedIn===true&&(S.errors.length||!S.ready))return'Restricted YouTube - Protecting you: list unavailable, retrying';if(S.ready&&S.loggedIn===true)return'Restricted YouTube - Ready: '+S.liked.size+' liked, '+S.subs.size+' subscribed';if(S.loggedIn===false&&S.ready)return'Restricted YouTube - Signed out: all videos blocked';if(!S.ready)return'Restricted YouTube - Protecting you: list unavailable, retrying';return'Restricted YouTube - Starting...'}
+ function addPageStyle(d,id,css){if(!d||!d.createElement)return null;try{if(d.getElementById){var old=d.getElementById(id);if(old)return old}}catch(e){}var st=d.createElement('style');st.id=id;if(st.setAttribute)st.setAttribute('id',id);try{var q=d.querySelector&&d.querySelector('style[nonce],script[nonce]'),n=q&&(q.nonce||(q.getAttribute&&q.getAttribute('nonce')));if(n&&st.setAttribute)st.setAttribute('nonce',n)}catch(e){}st.textContent=css;var r=d.head||d.body||d.documentElement;if(r&&r.appendChild)try{r.appendChild(st)}catch(e){}return st}
+ function renderStatus(){var t=statusText(),d=w.document;if(!d||!d.createElement)return t;var e=S.statusEl;if(!e){addPageStyle(d,'tt-allowed-only-style','#tt-allowed-only-status{position:fixed;top:12px;right:12px;z-index:2147483647;padding:8px 12px;border-radius:8px;background:rgba(0,0,0,.82);color:#fff;font:600 18px/1.25 Arial,sans-serif;pointer-events:none;max-width:52vw;white-space:normal;text-align:left;box-shadow:0 2px 8px rgba(0,0,0,.45)}');e=d.createElement('div');S.statusEl=e;e.id='tt-allowed-only-status';if(e.setAttribute){e.setAttribute('id','tt-allowed-only-status');e.setAttribute('role','status')}e.textContent=t;var r=d.body||d.documentElement;if(r&&e.parentNode!==r&&r.appendChild)try{r.appendChild(e)}catch(x){}}else if(e.textContent!==t)e.textContent=t;return t}
+-function statusTick(){try{cfg();guard();if(!S.ready&&S.ctx)ensure();renderStatus();pumpMorningHistoryRefresh();pumpMorningStatus();pumpAccountLibrarySync();resultsTick();if(!activeShuffleResolver())installShuffleResolver()}catch(e){}}function watchStatus(){if(S.statusWatcher||typeof w.setInterval!='function')return;S.statusWatcher=w.setInterval(statusTick,1500)}
++function statusTick(){try{cfg();guard();enforceMorningClockOnAlreadyPlayingMedia();if(!S.ready&&S.ctx)ensure();renderStatus();pumpMorningHistoryRefresh();pumpMorningStatus();pumpAccountLibrarySync();resultsTick();if(!activeShuffleResolver())installShuffleResolver()}catch(e){}}function watchStatus(){if(S.statusWatcher||typeof w.setInterval!='function')return;S.statusWatcher=w.setInterval(statusTick,1500)}
+ function obj(x){return x&&typeof x=='object'}
+ // Internal synchronous visitors only inspect the stack during the call.
+ // Reuse it instead of allocating a complete path per field, even for scalars.
+@@ -570,6 +570,88 @@
+ // survive a page reload or a lost controller and never resumes media on release.
+ var SCHOOL_BANNER_REASON='Morning school banner is active.';
+ var MORNING_STARTUP_REASON='Morning episode is starting.';
++
++// Independent local morning playback gate. This candidate is enrolled only with the matching Guard.
++// It never grants an ordinary allowlist exception or identifies a Cast sender.
++var MORNING_CLOCK_REASON='Other shows are held until 9:30 or use of a paired phone remote.';
++var localMorningGate=null,localGuardProjection=null;
++var MORNING_ENROLLMENT_KEY='onn-morning-local-policy-enrolled-v1';
++try{localMorningGate=!!(w.localStorage&&w.localStorage.getItem(MORNING_ENROLLMENT_KEY)==='owner-enrolled')}catch(_){}
++var localMorningNoticeUntil=0;
++function morningMaintenanceNoticeLive(){return localMorningNoticeUntil>Date.now()}
++function applyMorningMaintenanceNotice(record){
++  var now=Date.now();
++  if(!record||record.schema!==1||record.enrolled!==true||
++     !Number.isFinite(record.sampled_ms)||!Number.isFinite(now)||
++     record.sampled_ms>now||now-record.sampled_ms>5000)return false;
++  // Same passive page text that was already painted; no window, focus, input or audio change.
++  localMorningNoticeUntil=record.maintenance_notice===true?now+7000:0;
++  return true;
++}
++var MORNING_CLOCK = null;
++try {
++  MORNING_CLOCK = new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',
++                   year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',
++                   minute:'2-digit',hourCycle:'h23'});
++} catch(_) {}
++function morningClockParts(wall){
++  if(!MORNING_CLOCK||!Number.isFinite(wall))return null;
++  try{
++    var o={}; for(var p of MORNING_CLOCK.formatToParts(new Date(wall)))o[p.type]=p.value;
++    var hour=Number(o.hour),minute=Number(o.minute);
++    if(!Number.isInteger(hour)||hour<0||hour>23||!Number.isInteger(minute)||minute<0||minute>59)return null;
++    return {day:o.year+'-'+o.month+'-'+o.day,minute:hour*60+minute};
++  }catch(_){return null}
++}
++function clockMorningActive(t){return !!t&&t.minute<570}
++function acceptMorningGuardProjection(record){
++  // Only the already enrolled Guard/controller path calls this. Neither the URL, device
++  // name nor the Cast request supplies input authority or becomes an allowlist exception.
++  if(!localMorningGate||!record||record.schema!==1)return false;
++  var now=Date.now(),t=morningClockParts(now),cutoff=morningClockParts(record.expires_ms);
++  if(!clockMorningActive(t)||record.day!==t.day||!cutoff||cutoff.day!==t.day
++      ||!Number.isFinite(record.sampled_ms)||record.sampled_ms>now||now-record.sampled_ms>5000
++      ||!Number.isFinite(record.expires_ms)||record.expires_ms<=now||cutoff.minute>570
++      ||(cutoff.minute===570&&record.expires_ms%60000!==0)
++      ||typeof record.paired_remote_override!=='boolean'
++      ||!(record.video_id===''||morningVideoId(record.video_id)))return false;
++  var key=record.day;
++  if(localGuardProjection&&localGuardProjection.day===key
++      &&record.sampled_ms<localGuardProjection.sampled_ms)return false;
++  localGuardProjection={day:key,sampled_ms:record.sampled_ms,expires_ms:record.expires_ms,
++    deadline_elapsed:w.performance.now()+(record.expires_ms-now),
++    paired_remote_override:record.paired_remote_override,video_id:record.video_id};
++  return true;
++}
++function morningClockBlocksVideo(video,wall){
++  if(!localMorningGate)return false;
++  var t=morningClockParts(wall);
++  if(!t)return true; // Fail closed for an enrolled build with no reliable local clock.
++  if(!clockMorningActive(t))return false;
++  var r=localGuardProjection;
++  if(!r||r.day!==t.day||wall<r.sampled_ms||wall>=r.expires_ms
++      ||w.performance.now()>=r.deadline_elapsed)return true;
++  return !r.paired_remote_override&&(!r.video_id||r.video_id!==video);
++}
++// Only a local packaged Guard enrollment can set this token; remote/UI input is not enrollment.
++function enrollInstalledMorningClock(mode){
++  if(mode!=='installed-guard-morning-v1'||!morningClockParts(Date.now()))return false;
++  localMorningGate=true;
++  // The same managed profile retains the independent gate when its renderer is killed.
++  // Reinstall of the test staging APK alone never sets this durable bit.
++  try{if(w.localStorage)w.localStorage.setItem(MORNING_ENROLLMENT_KEY,'owner-enrolled')}catch(_){}
++  return true;
++}
++function enforceMorningClockOnAlreadyPlayingMedia(){
++  var route=routeVideoId();
++  if(!localMorningGate||!morningClockBlocksVideo(route,Date.now())
++      ||(morningStartupLeaseLive()&&S.morningStartupLease.expected_video_id!==''&&S.morningStartupLease.expected_video_id===route))return;
++  var d=w.document;
++  if(!d||typeof d.querySelectorAll!=='function')return;
++  var elements=d.querySelectorAll('video, audio');
++  for(var i=0;i<elements.length;i++)if(!elements[i].paused){try{elements[i].pause()}catch(_){}}
++}
++
+ // Only a play() actually stopped by the empty startup lease may wait for the
+ // selected candidate. Renewing/releasing a lease never starts arbitrary media.
+ var morningStartupDeferred=new Map,morningStartupPlayTimer=null,morningStartupEpoch=0;
+@@ -684,6 +766,12 @@
+   if(morningStartupLeaseLive()){
+     var expected=S.morningStartupLease.expected_video_id;
+     if(!expected||routeVideoId()!==expected)return MORNING_STARTUP_REASON;
++  }
++  if(morningClockBlocksVideo(routeVideoId(),Date.now())){
++    // The existing short startup media lease carries only Guard's authorized candidate.
++    // Do not make the first signed playback depend on a second status transport tick.
++    if(!morningStartupLeaseLive()||S.morningStartupLease.expected_video_id!==routeVideoId())
++      return MORNING_CLOCK_REASON;
+   }
+   return '';
+ }
+@@ -1617,7 +1705,7 @@
+   }
+ }catch(e){}}
+ function guard(){if(!S.installed)return;try{if(typeof w.XMLHttpRequest=='function'){var q=w.XMLHttpRequest.prototype;if(q&&!q.__ttWrap){delete q.__ao;try{installXhr()}catch(e){S.armFail++}}else if(!S.xhrArmed&&S.arm){S.arm()}}if(typeof w.fetch=='function'&&(!w.fetch.__tt||!S.fetch0)){installFetch()}if(w.HTMLMediaElement)installMediaGuard()}catch(e){}}function install(){if(S.installed)return;S.installed=true;bridge();installFetch();installXhr();installMediaGuard();installRouteGate();installShuffleControls();cfg();renderStatus();watchStatus();watchMorningLifecycle();guard();if(typeof console!='undefined'&&console.log)console.log('[allowed-only] filter active ['+PLAYER_BUILD+']');if(S.ctx)ensure()}
+-w.__ttAllowedOnly={routerRevision:PLAYER_BUILD,install:install,state:S,allowed:ok,configure:cfg,filterTree:filter,blockPlayerResponse:player,collectLikedVideoIds:liked,collectAllChannelIds:channels,collectGuideSubscriptionIds:guide,responseChannelId:responseChannelId,rememberChannelPageVideos:rememberChannelPageVideos,collectPlaylistIds:collectPlaylistIds,collectPlaylistVideoIds:collectPlaylistVideoIds,playlistItems:playlistItems,addPlaylistShuffleControl:addPlaylistShuffleControl,shuffleOrder:shuffleOrder,startPlaylistShuffle:startPlaylistShuffle,installShuffleResolver:installShuffleResolver,playNextShuffled:playNextShuffled,learnAccountPlaylistResponse:learnAccountPlaylistResponse,processApiPayload:payload,collectMusicLibraryVideoIds:collectMusicLibraryVideoIds,collectMusicCollectionVideoIds:collectMusicCollectionVideoIds,collectMusicCollectionBrowseIds:collectMusicCollectionBrowseIds,collectPurchasedVideoIds:collectPurchasedVideoIds,accountLibraries:accountLibraries,refreshRecentAccountLibrary:refreshRecentAccountLibrary,startBackgroundEnrichment:startBackgroundEnrichment,continuationTokens:cont,firstVideoId:vid,firstChannelId:authcid,discoverChannelId:cid,videoOwnerChannelId:vcid,addPageStyle:addPageStyle,BLOCK_REASON:REASON,statusText:statusText,renderStatus:renderStatus,statusTick:statusTick,guard:guard,routeVideoId:routeVideoId,mediaDecision:mediaDecision,installMediaGuard:installMediaGuard,verifyDirectVideo:verifyDirectVideo,gateDirectRoute:gateDirectRoute,installRouteGate:installRouteGate,retryDelaySchedule:retryDelaySchedule,bootWithRetry:bootWithRetry,filtapi:filtapi,collectChannelNames:collectChannelNames,tileShouldStay:tileShouldStay,sweepDom:sweepDom,collectMorningProgress:collectMorningProgress,validMorningHistory:validMorningHistory,publishMorningProgress:publishMorningProgress,morningStatusPayload:morningStatusPayload,morningProgressFresh:morningProgressFresh,refreshMorningProgressOnFocus:refreshMorningProgressOnFocus,requestMorningProgress:requestMorningProgress,morningHistoryForRun:morningHistoryForRun,writeMorningProgress:writeMorningProgress,writeMorningPlaying:writeMorningPlaying,publishMorningPlaying:publishMorningPlaying,setSchoolBannerLease:setSchoolBannerLease,setMorningStartupLease:setMorningStartupLease};return w.__ttAllowedOnly;
++w.__ttAllowedOnly={routerRevision:PLAYER_BUILD,install:install,state:S,allowed:ok,configure:cfg,filterTree:filter,blockPlayerResponse:player,collectLikedVideoIds:liked,collectAllChannelIds:channels,collectGuideSubscriptionIds:guide,responseChannelId:responseChannelId,rememberChannelPageVideos:rememberChannelPageVideos,collectPlaylistIds:collectPlaylistIds,collectPlaylistVideoIds:collectPlaylistVideoIds,playlistItems:playlistItems,addPlaylistShuffleControl:addPlaylistShuffleControl,shuffleOrder:shuffleOrder,startPlaylistShuffle:startPlaylistShuffle,installShuffleResolver:installShuffleResolver,playNextShuffled:playNextShuffled,learnAccountPlaylistResponse:learnAccountPlaylistResponse,processApiPayload:payload,collectMusicLibraryVideoIds:collectMusicLibraryVideoIds,collectMusicCollectionVideoIds:collectMusicCollectionVideoIds,collectMusicCollectionBrowseIds:collectMusicCollectionBrowseIds,collectPurchasedVideoIds:collectPurchasedVideoIds,accountLibraries:accountLibraries,refreshRecentAccountLibrary:refreshRecentAccountLibrary,startBackgroundEnrichment:startBackgroundEnrichment,continuationTokens:cont,firstVideoId:vid,firstChannelId:authcid,discoverChannelId:cid,videoOwnerChannelId:vcid,addPageStyle:addPageStyle,BLOCK_REASON:REASON,statusText:statusText,renderStatus:renderStatus,statusTick:statusTick,guard:guard,routeVideoId:routeVideoId,mediaDecision:mediaDecision,installMediaGuard:installMediaGuard,verifyDirectVideo:verifyDirectVideo,gateDirectRoute:gateDirectRoute,installRouteGate:installRouteGate,retryDelaySchedule:retryDelaySchedule,bootWithRetry:bootWithRetry,filtapi:filtapi,collectChannelNames:collectChannelNames,tileShouldStay:tileShouldStay,sweepDom:sweepDom,collectMorningProgress:collectMorningProgress,validMorningHistory:validMorningHistory,publishMorningProgress:publishMorningProgress,morningStatusPayload:morningStatusPayload,morningProgressFresh:morningProgressFresh,refreshMorningProgressOnFocus:refreshMorningProgressOnFocus,requestMorningProgress:requestMorningProgress,morningHistoryForRun:morningHistoryForRun,writeMorningProgress:writeMorningProgress,writeMorningPlaying:writeMorningPlaying,publishMorningPlaying:publishMorningPlaying,setSchoolBannerLease:setSchoolBannerLease,setMorningStartupLease:setMorningStartupLease,enrollInstalledMorningClock:enrollInstalledMorningClock,setMorningClockProjection:acceptMorningGuardProjection,setMorningMaintenanceNotice:applyMorningMaintenanceNotice,morningClockBlocksVideo:morningClockBlocksVideo};return w.__ttAllowedOnly;
+ });
+ 
+ ;(function(g){

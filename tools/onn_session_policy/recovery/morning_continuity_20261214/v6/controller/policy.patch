@@ -1,0 +1,77 @@
+--- a/tools/onn_session_policy/onn_session_policy/policy.py
++++ b/tools/onn_session_policy/onn_session_policy/policy.py
+@@ -5,6 +5,7 @@
+ import math
+ import re
+ import xml.etree.ElementTree as ET
++from .guard_continuity import GuardWitness
+ from .native_protocol import OBSERVER_MAX_AGE_MS
+ from .diagnostic_recovery import DiagnosticRecoveryGrant, authorized as diagnostic_authorized
+ 
+@@ -193,6 +194,8 @@
+     startup_authentication: StartupGrant | None = None
+     school_banner: SchoolBanner | None = None
+     morning_status: MorningStatus | None = None
++    morning_witness: GuardWitness | None = None
++    morning_player_clock: tuple[tuple[str, object], ...] | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -260,6 +263,7 @@
+     recovery_generation: int = 0
+     recovery_proof_generation: int = 0
+     diagnostic_grant: DiagnosticRecoveryGrant | None = None
++    morning_rebind_quarantined: bool = False
+ 
+ 
+ def _integer(value, label, minimum=0):
+@@ -283,6 +287,29 @@
+         raise ValueError("invalid " + label)
+     return value
+ 
++
++
++def morning_player_clock_from_authenticated_status(value):
++    obj=value.get("morning_player_clock")
++    if (not isinstance(obj,dict) or type(obj.get("schema")) is not int or obj["schema"]!=1
++            or obj.get("enrolled") is not True or type(obj.get("window_open")) is not bool):
++        return None
++    day=obj.get("day")
++    t=obj.get("sampled_ms")
++    if not isinstance(day,str) or not re.fullmatch(r"\d{4}-\d\d-\d\d",day) or type(t) is not int or t<=0:
++        return None
++    result={"schema":1,"enrolled":True,"window_open":obj["window_open"],"day":day,"sampled_ms":t,
++            "maintenance_notice":obj.get("maintenance_notice") is True}
++    if obj["window_open"]:
++        end=obj.get("expires_ms")
++        cap=obj.get("paired_remote_override")
++        video=obj.get("video_id")
++        if (type(end) is not int or not 0 < end-t <= 39_600_000 or type(cap) is not bool
++                or not isinstance(video,str) or not re.fullmatch(r"(?:[A-Za-z0-9_-]{11})?",video)):
++            return None
++        result.update({"expires_ms":end,"paired_remote_override":cap,"video_id":video})
++    # Tuple preserves immutable Snapshot convention. Reconstruct strictly for the outbound CDP call.
++    return tuple(result.items())
+ 
+ def parse_status(value):
+     if not isinstance(value, dict) or type(value.get("schema")) is not int or value["schema"] != 1:
+@@ -379,7 +406,9 @@
+     return Snapshot(session, _text(value.get("foreground_package"), "foreground_package"),
+                     _text(value.get("native_lease_status", "unknown"), "native_lease_status") or "unknown",
+                     authentication, Rollout(value.get("rollout", "prepared")),
+-                    SessionMode(value.get("session_mode", "scheduled")), grant, banner, morning)
++                    SessionMode(value.get("session_mode", "scheduled")), grant, banner, morning,
++                    GuardWitness.parse_from_authenticated_status(value),
++                    morning_player_clock_from_authenticated_status(value))
+ 
+ 
+ def parse_native_key(line):
+@@ -496,7 +525,7 @@
+ 
+ 
+ def automatic_recovery_allowed(state, now_ms=None, wall_ms=None, run_id=None):
+-    return (state.recovery_storage == RecoveryStorage.READY
++    return (not state.morning_rebind_quarantined and state.recovery_storage == RecoveryStorage.READY
+             and (state.recovery_hold is None or diagnostic_authorized(state, now_ms, wall_ms, run_id)))
+ 
+ 

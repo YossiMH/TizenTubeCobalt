@@ -1,0 +1,48 @@
+--- a/tools/onn_session_policy/onn_session_policy/media.py
++++ b/tools/onn_session_policy/onn_session_policy/media.py
+@@ -143,6 +143,45 @@
+         response, request_id = self._evaluate(MEDIA_EXPRESSION)
+         current = time.time_ns() // 1_000_000 if wall_ms is None else wall_ms
+         return parse_cdp_response(response, request_id, current)
++
++
++
++    def send_morning_clock_projection(self, projection):
++        """The one-way player CDP bridge receives only the authenticated Guard's clock record."""
++        if not isinstance(projection,dict) or projection.get("schema")!=1 or projection.get("enrolled") is not True:
++            raise ValueError("invalid authenticated Guard clock projection")
++        # The only mutable JS methods here are the existing signed asset's bounded morning gate.
++        packed=json.dumps(projection, separators=(",",":"), allow_nan=False)
++        if len(packed)>500: raise ValueError("Guard clock projection too large")
++        expr=("(function(){var a=window.__ttAllowedOnly,p="+packed+
++            ";if(!a||typeof a.enrollInstalledMorningClock!=='function'||"
++            "typeof a.setMorningClockProjection!=='function'||"
++            "!a.enrollInstalledMorningClock('installed-guard-morning-v1'))return false;"
++            "if(typeof a.setMorningMaintenanceNotice==='function')a.setMorningMaintenanceNotice(p);"
++            "return !p.window_open||a.setMorningClockProjection(p);})()")
++        response,_=self._evaluate(expr)
++        got=response.get("result",{}).get("result",{})
++        return (not response.get("error") and not response.get("result",{}).get("exceptionDetails")
++                and got.get("type")=="boolean" and got.get("value") is True)
++
++    def startup_idle_evidence(self):
++        """True only for a visible initialized player shell with no route or media source.
++
++        Missing, still-loading, paused, detached, or ambiguous media is not proof that this
++        signed startup may launch again. This probe does not change the player.
++        """
++        expression = (
++            "(function(){var a=window.__ttAllowedOnly,d=document;"
++            "if(!a||typeof a.routeVideoId!=='function'||!d||d.hidden||d.readyState==='loading'"
++            "||a.routeVideoId())return false;"
++            "var m=d.querySelectorAll('video,audio');"
++            "for(var i=0;i<m.length;i++){var v=m[i];"
++            "if(!v.paused||v.ended||v.currentSrc||v.src||v.readyState>0)return false;"
++            "}return true;})()")
++        response, _ = self._evaluate(expression)
++        value = response.get("result", {}).get("result", {})
++        return (not response.get("error") and not response.get("result", {}).get("exceptionDetails")
++                and value.get("type") == "boolean" and value.get("value") is True)
+ 
+     def set_school_banner(self, deadline_ms, video_id="", awaiting_end=False):
+         """Only this finite lease API is writable; zero releases without resuming."""
