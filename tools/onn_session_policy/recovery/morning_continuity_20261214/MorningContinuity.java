@@ -166,6 +166,11 @@ final class MorningContinuity {
                     old.startedAt, old.launchBy, true, old.stopped));
     }
 
+    synchronized boolean reserveAlreadyVerifiedEpisode(String run, String video, long wallNow) {
+        Entry old = store.read();
+        return old != null && reserveFirstLaunch(run,video,old.revision,wallNow);
+    }
+
     synchronized Continuation recover(long wallNow, long elapsedNow, long controllerLostAt,
             long observerQuietSince, long observerAt, long playerSampleAt, Media media,
             String actualVideo, boolean supervisorOperatorStop) {
@@ -179,6 +184,12 @@ final class MorningContinuity {
                 today(wallNow).equals(old.phoneDay) || phoneCommitFailed, old.stopped, opts.enrolled, media);
         return continuation(epoch, wallNow, elapsedNow, proof,
                 (expected, revision) -> reserveFirstLaunch(expected.id, expected.selectedVideo, revision, wallNow));
+    }
+
+    synchronized Entry currentPrivateEntry() { return store.read(); }
+
+    synchronized long continuousAndroidCoverageStart() {
+        return pairedPathEnrolled ? coverageStarted : -1L;
     }
 
     private static final class ProcessProof {
