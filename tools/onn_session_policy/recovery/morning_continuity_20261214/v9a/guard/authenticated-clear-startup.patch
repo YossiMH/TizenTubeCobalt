@@ -1,0 +1,17 @@
+--- a/dev/yossi/onnkeyguard/PolicyRuntime.smali
++++ b/dev/yossi/onnkeyguard/PolicyRuntime.smali
+@@ -1025,6 +1025,14 @@
+     move-result-wide v2
+ 
+     invoke-virtual {p1, v1, v2, v3}, Ldev/yossi/onnkeyguard/StartupAuthenticationPolicy;->finish(Ldev/yossi/onnkeyguard/StartupAuthenticationPolicy$Outcome;J)V
++
++    # Both genuine success branches must register the same authenticated run.
++    # This branch already confirmed the Android TV profile was clear without PIN entry.
++    invoke-virtual {p1}, Ldev/yossi/onnkeyguard/StartupAuthenticationPolicy;->runId()Ljava/lang/String;
++
++    move-result-object v1
++
++    invoke-static {v1}, Ldev/yossi/onnkeyguard/MorningInstalledBridge;->noteSucceededStartupAuthentication(Ljava/lang/String;)V
+ 
+     .line 730
+     const-string v4, "schema"
