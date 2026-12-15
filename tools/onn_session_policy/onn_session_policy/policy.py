@@ -423,9 +423,20 @@ def apply_status(state, snapshot, now_ms, request_generation, observer_generatio
         # must begin after that acknowledgement, so an older response cannot
         # erase an action whose POST completes while the response is in flight.
         intent, intent_id = Intent.NONE, None
+    # Android serializes the inactive run ID as "", not necessarily null.
+    # Only a fresh post-ack inactive read may retire a stop with no bound run.
+    # This does not clear any durable recovery hold, and the startup timeout
+    # still compares this actual phone key's clock before any authentication.
+    unbound_stop_acknowledged = (not intent_id and not snapshot.session.id
+            and snapshot.session.phase == Phase.INACTIVE
+            and observer_generation is not None
+            and request_generation >= state.phone_generation
+            and state.posted_generation >= state.phone_generation
+            and request_posted_generation is not None
+            and request_posted_generation >= state.phone_generation)
     if (intent == Intent.POWER_STOP and now_ms >= state.phone_grace_until_ms
-            and ((intent_id is not None and snapshot.session.id != intent_id)
-                 or (intent_id is None and snapshot.session.phase == Phase.INACTIVE))):
+            and ((bool(intent_id) and snapshot.session.id != intent_id)
+                 or unbound_stop_acknowledged)):
         intent, intent_id = Intent.NONE, None
     if intent == Intent.POWER_STOP and intent_id is None and snapshot.session.phase in (Phase.ACTIVE, Phase.PHONE_PAUSED):
         intent_id = snapshot.session.id
@@ -451,7 +462,7 @@ def begin_phone_key(state, key, now_ms=0):
     intent = Intent.POWER_STOP if key.linux_code in POWER_CODES else Intent.PENDING
     if state.intent == Intent.POWER_STOP:
         intent = Intent.POWER_STOP
-    identity = state.snapshot.session.id if state.snapshot else None
+    identity = (state.snapshot.session.id or None) if state.snapshot else None
     return replace(state, intent=intent, intent_session_id=identity,
                    phone_generation=state.phone_generation + 1, phone_key_wall_ms=key.wall_ms,
                    phone_grace_until_ms=max(state.phone_grace_until_ms, now_ms + PHONE_GRACE_MS))
