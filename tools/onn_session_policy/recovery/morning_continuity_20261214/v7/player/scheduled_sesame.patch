@@ -1,0 +1,271 @@
+--- a/x.js
++++ b/x.js
+@@ -1,6 +1,6 @@
+ (function(g,f){var a=f(g||{});if(typeof module!='undefined'&&module.exports)module.exports=a;if(g&&g.document&&g.location)a.install()})(typeof window!='undefined'?window:globalThis,function(w){'use strict';
+ if(w.__ttAllowedOnly)return w.__ttAllowedOnly;
+-var PLAYER_BUILD='tv-router-8496b039-shuffle2-index-view-saves-r2';
++var PLAYER_BUILD='tv-router-8496b039-shuffle2-index-view-saves-r2-sesame-lease';
+ var S={liked:new Set,subs:new Set,playlist:new Set,savedPlaylists:new Set,savedPlaylistContinuations:new Set,savedLibraryContinuations:new Set,likedContinuations:new Set,pendingSavedPlaylists:new Set,playlistMembers:new Map,playlistTokenOwners:new Map,completePlaylists:new Set,playlistFingerprints:new Map,playlistChecked:new Map,likesJob:null,likesPollAt:0,likesChecked:0,shuffleControls:new Set,shuffleQueue:null,shuffleLoading:null,likedHead:null,likedComplete:false,librarySync:null,librarySyncAfter:0,music:new Set,purchased:new Set,accountVideos:new Set,v2c:new Map,ctx:null,key:null,hdr:{},ready:false,p:null,fetch0:null,installed:false,errors:[],retries:0,loggedIn:null,lastLoggedIn:null,stripped:0,booting:false,mediaGate:'pending',statusEl:null,statusWatcher:null,xhrArmed:false,arm:null,armFail:0,allowedNames:new Set,morningProgress:null,morningPlaying:null};
+ var R={busy:false,pending:null,hash:null,installed:false};
+ var REASON='Only videos you liked or videos from channels you subscribe to are available.';
+@@ -32,27 +32,27 @@
+ function ok(v,c){if(S.loggedIn===false||!S.ready)return false;if(!v)return !!c&&S.subs.has(c);if(S.liked.has(v)||S.playlist.has(v)||S.music.has(v)||S.purchased.has(v))return true;c=c||S.v2c.get(v);return !!c&&S.subs.has(c)}
+ function emptyFilteredShelf(x){var sh=x&&x.shelfRenderer,c=sh&&sh.content;if(!obj(c))return false;var rs=[c.horizontalListRenderer,c.gridRenderer,c.expandedShelfContentsRenderer];for(var i=0;i<rs.length;i++){var r=rs[i];if(!obj(r))continue;var a=Array.isArray(r.items)?r.items:Array.isArray(r.contents)?r.contents:null;if(a&&a.length===0)return true}return false}
+ // Resolve each video's owner once before filtering its descendants.
+-function filter(x,missing){
++function filter(x,missing,watchPermit){
+   if(Array.isArray(x)){
+     var a=[];
+-    x.forEach(function(y){y=filter(y,missing);if(y!=null)a.push(y)});
++    x.forEach(function(y){y=filter(y,missing,watchPermit);if(y!=null)a.push(y)});
+     return a;
+   }
+   if(!obj(x))return x;
+   if(vnode(x)){
+     var v=vid(x),c=v?vcid(x):tcid(x)||vcid(x);
+     if(v&&c)S.v2c.set(v,c);
+-    if(!ok(v,c)){
++    if(!ok(v,c)&&!(v&&v===watchPermit)){
+       if(missing&&missing.size<256&&typeof v==='string'&&/^[\w-]{11}$/.test(v))missing.add(v);
+       S.stripped++;return null;
+     }
+   }
+   var ks=Object.keys(x);
+-  ks.forEach(function(k){var y=filter(x[k],missing);if(y==null)delete x[k];else x[k]=y});
++  ks.forEach(function(k){var y=filter(x[k],missing,watchPermit);if(y==null)delete x[k];else x[k]=y});
+   if(emptyFilteredShelf(x))return null;
+   return ks.length&&!Object.keys(x).length?null:x;
+ }
+-function player(x){if(!obj(x))return x;var d=x.videoDetails||{},v=d.videoId||vid(x),c=uc(d.channelId)||uc(d.externalChannelId);if(v&&c)S.v2c.set(v,c);if(!v||ok(v,c))return x;S.stripped++;delete x.streamingData;delete x.captions;delete x.storyboards;x.playabilityStatus={status:'ERROR',reason:REASON,errorScreen:{playerErrorMessageRenderer:{reason:{simpleText:REASON}}}};return x}
++function player(x){if(!obj(x))return x;var d=x.videoDetails||{},v=d.videoId||vid(x),c=uc(d.channelId)||uc(d.externalChannelId);if(v&&c)S.v2c.set(v,c);if(!v||allowedForPlayback(v,c,true))return x;S.stripped++;delete x.streamingData;delete x.captions;delete x.storyboards;x.playabilityStatus={status:'ERROR',reason:REASON,errorScreen:{playerErrorMessageRenderer:{reason:{simpleText:REASON}}}};return x}
+ // The TV returns playlistVideoListContinuation on pages after the first.
+ function playlistItems(x,t){
+   t=t||new Set;
+@@ -232,6 +232,7 @@
+ function json(s){try{return typeof s=='string'&&s?JSON.parse(s):null}catch(e){return null}}
+ function authed(){try{return Object.keys(S.hdr).some(function(k){return k.toLowerCase()=='authorization'&&!!S.hdr[k]})||(S.ctx&&S.ctx.user&&(S.ctx.user.onBehalfOfUser||S.ctx.user.delegatedThirdPartyIdentity||S.ctx.user.authenticatedUser))}catch(e){return false}}
+ function resetAccountLists(){
++  clearScheduledSesame(true);
+   forgetResults();refreshNotBefore=repaintNotBefore=0;
+   pollWork={likes:0,saved:0,boot:0,shuffle:0};
+   S.ready=false;S.booting=false;
+@@ -299,7 +300,11 @@
+   if(browsing&&!currentPage(b))return {};
+   if(browsing){rememberChannelPageVideos(x);learnAccountPlaylistResponse(x,b)}
+   var ticket=pageTickets.get(b),view=ticket&&ticket.view;
+-  var y=/\/player$/.test(u.pathname)?player(x):filter(x,view&&view===openResults?view.missing:null);
++  var path=u.pathname, requestVideo=b&&(b.videoId||b.playerRequest&&b.playerRequest.videoId
++        ||b.watchEndpoint&&b.watchEndpoint.videoId)||u.searchParams&&u.searchParams.get('v');
++  var watchPermit=/\/(?:get_watch|next)\/?$/.test(path)&&requestVideo===routeVideoId()
++        &&currentScheduledSesame(requestVideo)?requestVideo:null;
++  var y=/\/player$/.test(path)?player(x):filter(x,view&&view===openResults?view.missing:null,watchPermit);
+   if(browsing)addPlaylistShuffleControl(y,b);
+   return w.__ttEnhancePayload?w.__ttEnhancePayload(u,y):y;
+ }
+@@ -558,10 +563,97 @@
+     seen.add(v);return true;
+   });
+ }
++
++// An exact, temporary playback permission from the existing authenticated
++// native Guard status -> private controller -> loopback CDP route. It is not
++// an account permission, Cast route, or input-to-authority conversion.
++var scheduledSesame=null, scheduledSesameTimer=null, retiredSesameStart=0;
++function scheduledSesameHistory(run,started,deadline,video){
++  var r=S.morningHistoryRequest,h=S.morningProgress&&S.morningProgress.__youtube_history;
++  return S.ready===true&&S.loggedIn===true&&!!S.ctx&&!!r&&r.completed===true
++    &&r.run_id===run&&r.started_at_ms===started&&r.deadline_ms===deadline
++    &&r.completedIdentity===morningAccountIdentity()
++    &&morningHistorySatisfies(started)
++    &&Object.prototype.hasOwnProperty.call(h.progress,video)&&h.progress[video]<=50;
++}
++function sameScheduledSesameAccount(r){
++  return S.ready===true&&S.loggedIn===true&&S.ctx===r.context
++    &&S.morningHistoryRequest===r.historyRequest;
++}
++function currentScheduledSesame(video){
++  var r=scheduledSesame, now=Date.now();
++  return !!r&&r.video===video&&now>=r.sampled&&now<r.expires
++    &&w.performance.now()<r.elapsedDeadline&&sameScheduledSesameAccount(r);
++}
++function allowedForPlayback(video,channel,requireRoute){
++  return ok(video,channel)||((!requireRoute||routeVideoId()===video)&&currentScheduledSesame(video));
++}
++function pauseIfOnlyScheduleAllowed(video){
++  var d=w.document;
++  if(!d||routeVideoId()!==video||ok(video)||!d.querySelectorAll)return;
++  var media=d.querySelectorAll('video,audio');
++  for(var i=0;i<media.length;i++)if(media[i].paused!==true)try{media[i].pause()}catch(_){}
++}
++function clearScheduledSesame(retire){
++  var r=scheduledSesame;
++  if(r){
++    if(retire){retiredSesameStart=Math.max(retiredSesameStart,r.started);scheduledSesame=null}
++    if(scheduledSesameTimer!==null)w.clearTimeout(scheduledSesameTimer);
++    scheduledSesameTimer=null;
++    pauseIfOnlyScheduleAllowed(r.video);
++  }
++  return true;
++}
++function setScheduledSesameLease(p){
++  if(p===null)return clearScheduledSesame(true);
++  var now=Date.now();
++  if(!p||p.schema!==1||p.source!=='signed-morning-guard'
++     ||Object.keys(p).sort().join(',')!=='deadline_ms,expires_ms,phase,run_id,sampled_ms,schema,source,started_at_ms,video_id'
++     ||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(p.run_id||'')
++     ||!morningVideoId(p.video_id)||!Number.isInteger(p.started_at_ms)
++     ||!Number.isInteger(p.deadline_ms)||!Number.isInteger(p.sampled_ms)
++     ||!Number.isInteger(p.expires_ms)||p.started_at_ms<=retiredSesameStart
++     ||p.started_at_ms>p.sampled_ms||p.deadline_ms<=p.started_at_ms
++     ||p.deadline_ms-p.started_at_ms>300000||p.sampled_ms>now||now-p.sampled_ms>5000
++     ||p.expires_ms<=now||p.expires_ms-p.sampled_ms>12000
++     ||(p.phase!=='starting'&&p.phase!=='playing'))return false;
++  var prior=scheduledSesame, same=prior&&prior.run===p.run_id;
++  if(same){
++    if(prior.video!==p.video_id||prior.started!==p.started_at_ms||prior.deadline!==p.deadline_ms
++       ||prior.sampled>=p.sampled_ms||!sameScheduledSesameAccount(prior)
++       ||(prior.phase==='playing'&&p.phase!=='playing'))return false;
++  }else{
++    if(prior&&prior.started>=p.started_at_ms)return false;
++    // An active/resumed page cannot bootstrap a permission for an unverified episode.
++    if(p.phase!=='starting'||now>=p.deadline_ms
++       ||!scheduledSesameHistory(p.run_id,p.started_at_ms,p.deadline_ms,p.video_id))return false;
++    if(prior)clearScheduledSesame(true);
++  }
++  if(p.phase==='starting'&&(now>=p.deadline_ms||p.expires_ms>p.deadline_ms
++    ||!scheduledSesameHistory(p.run_id,p.started_at_ms,p.deadline_ms,p.video_id)))return false;
++  if(scheduledSesameTimer!==null)w.clearTimeout(scheduledSesameTimer);
++  var r={run:p.run_id,video:p.video_id,started:p.started_at_ms,deadline:p.deadline_ms,
++    sampled:p.sampled_ms,expires:p.expires_ms,phase:p.phase,context:S.ctx,
++    historyRequest:S.morningHistoryRequest,elapsedDeadline:w.performance.now()+(p.expires_ms-now)};
++  scheduledSesame=r;
++  scheduledSesameTimer=w.setTimeout(function(){if(scheduledSesame===r)clearScheduledSesame(false)},p.expires_ms-now);
++  flushPendingMedia();flushMorningStartupPlays();
++  return true;
++}
++async function waitForScheduledSesameRoute(video){
++  var r=S.morningHistoryRequest;if(!r||!scheduledSesameHistory(r.run_id,r.started_at_ms,r.deadline_ms,video))return false;
++  var end=w.performance.now()+4500;
++  while(w.performance.now()<end&&R.pending===video&&S.morningHistoryRequest===r){
++    if(currentScheduledSesame(video))return true;
++    await sleep(100);
++  }
++  return false;
++}
++
+ function currentMorningTracking(media){
+   var r=media&&morningMediaTracking.get(media);
+   if(!r||S.ready!==true||S.loggedIn!==true||media!==S.morningMedia||r.generation!==S.morningGeneration
+-      ||r.video!==S.morningTrackedVideo||routeVideoId()!==r.video||!ok(r.video))return null;
++      ||r.video!==S.morningTrackedVideo||routeVideoId()!==r.video||!allowedForPlayback(r.video,null,true))return null;
+   var source=String(media.currentSrc||media.src||'');
+   return r.source&&source!==r.source?null:r;
+ }
+@@ -698,7 +790,7 @@
+     if(r.dispatched)return;
+     var decision=mediaDecision(r.video);
+     if(decision==='closed'){cancelMorningStartupPlay(media,REASON);return}
+-    if(S.morningStartupLease.expected_video_id!==r.video||decision!=='open')return;
++    if((S.morningStartupLease.expected_video_id!==r.video&&!currentScheduledSesame(r.video))||decision!=='open')return;
+     if((r.initialization&&r.initialization.phase!=='finished')||r.appliedSource)return;
+     r.dispatched=true;noteMediaInitialization('startup_dispatch',r.video,'open');
+     Promise.resolve().then(function(){
+@@ -736,7 +828,7 @@
+ }
+ function pauseMorningStartupMedia(){
+   var lease=S.morningStartupLease,expected=lease&&lease.expected_video_id;
+-  var mayPlay=expected&&routeVideoId()===expected&&!schoolBannerActive()&&mediaDecision(expected)==='open';
++  var here=routeVideoId(),mayPlay=(expected&&here===expected||currentScheduledSesame(here))&&!schoolBannerActive()&&mediaDecision(here)==='open';
+   var list=[],d=w.document;if(S.morningMedia)list.push(S.morningMedia);
+   try{var nodes=d&&d.querySelectorAll&&d.querySelectorAll('video,audio');
+     for(var i=0;nodes&&i<nodes.length;i++)if(list.indexOf(nodes[i])<0)list.push(nodes[i]);
+@@ -744,7 +836,7 @@
+   list.forEach(function(media){
+     if(!media||typeof media.pause!=='function')return;
+     var tracked=currentMorningTracking(media),pending=morningNativePlay.get(media);
+-    if(mayPlay&&(tracked&&tracked.video===expected||pending&&pending.video===expected
++    if(mayPlay&&(tracked&&tracked.video===here||pending&&pending.video===here
+         &&pending.source===mediaSource(media)&&pending.epoch===lease.epoch))return;
+     // Calling pause on an already-paused element would cancel its intercepted
+     // play request. A warming renewal must leave that bounded request pending.
+@@ -765,13 +857,13 @@
+   if(schoolBannerActive())return SCHOOL_BANNER_REASON;
+   if(morningStartupLeaseLive()){
+     var expected=S.morningStartupLease.expected_video_id;
+-    if(!expected||routeVideoId()!==expected)return MORNING_STARTUP_REASON;
++    if((!expected||routeVideoId()!==expected)&&!currentScheduledSesame(routeVideoId()))return MORNING_STARTUP_REASON;
+   }
+   if(morningClockBlocksVideo(routeVideoId(),Date.now())){
+     // The existing short startup media lease carries only Guard's authorized candidate.
+     // Do not make the first signed playback depend on a second status transport tick.
+-    if(!morningStartupLeaseLive()||S.morningStartupLease.expected_video_id!==routeVideoId())
+-      return MORNING_CLOCK_REASON;
++    if((!morningStartupLeaseLive()||S.morningStartupLease.expected_video_id!==routeVideoId())
++        &&!currentScheduledSesame(routeVideoId()))return MORNING_CLOCK_REASON;
+   }
+   return '';
+ }
+@@ -870,7 +962,7 @@
+ // One status payload keeps account progress and playback evidence from overwriting each other.
+ function morningIsActive(v) {
+   var m=S.morningMedia;
+-  return !!m && v===S.morningTrackedVideo && routeVideoId()===v && ok(v)
++  return !!m && v===S.morningTrackedVideo && routeVideoId()===v && allowedForPlayback(v,null,true)
+     && m.paused===false && m.ended!==true && Number(m.readyState)>=2;
+ }
+ function morningProgressFresh(now) {
+@@ -964,7 +1056,7 @@
+   return advanced;
+ }
+ function publishMorningPlaying(v,media) {
+-  if(!morningVideoId(v)||!media||S.ready!==true||S.loggedIn!==true||routeVideoId()!==v||!ok(v))return false;
++  if(!morningVideoId(v)||!media||S.ready!==true||S.loggedIn!==true||routeVideoId()!==v||!allowedForPlayback(v,null,true))return false;
+   if(typeof media.tagName==='string'&&media.tagName.toUpperCase()!=='VIDEO')return false;
+   var generation=(S.morningGeneration||0)+1;
+   S.morningGeneration=generation;
+@@ -983,7 +1075,7 @@
+     writeMorningPlaying(v);
+     // Buffering or a short pause must not permanently disable confirmation.
+     if(morningIsActive(v))observeUntil=Date.now()+180000;
+-    if(S.morningGeneration===generation && routeVideoId()===v && ok(v)
++    if(S.morningGeneration===generation && routeVideoId()===v && allowedForPlayback(v,null,true)
+         && media.ended!==true && Date.now()<observeUntil
+         && typeof w.setTimeout==='function')w.setTimeout(tick,2000);
+   }
+@@ -1165,6 +1257,7 @@
+   if(previous&&request.started_at_ms<previous.started_at_ms)return false;
+   var admitted={run_id:request.run_id,started_at_ms:request.started_at_ms,deadline_ms:request.deadline_ms,
+     attempts:0,completed:false,completedIdentity:null};
++  clearScheduledSesame(true);
+   cancelMorningStartupPlays('Morning startup run changed');
+   S.morningHistoryRequest=admitted;
+   if(morningHistorySatisfies(request.started_at_ms)){
+@@ -1489,8 +1582,8 @@
+ 
+ async function heal(env){env=env||{};var owner=pollWork;for(var i=0;i<(env.healCycles||30);i++){await sleep(env.healDelayMs||60000);if(owner!==pollWork)return;if(S.ready&&!S.errors.length&&(S.liked.size||S.subs.size))return;var r=await bootWithRetry(env);if(r.ok||r.guest||r.superseded)return}}
+ function ensure(){if(S.ready)return Promise.resolve(S);if(S.p)return S.p;cfg();if(!S.ctx)return Promise.resolve(null);S.p=bootWithRetry({}).then(function(r){if(r.superseded)return S;renderStatus();if(typeof console!='undefined'&&console.log)console.log('[allowed-only] boot '+(r.ok?'ready':'unavailable, self-healing')+' ('+S.liked.size+' liked, '+S.subs.size+' subscribed)');if(!r.ok)heal({});return S});return S.p}
+-async function verifyDirectVideo(v){if(!v)return false;if(S.ready&&ok(v))return true;try{cfg();if(S.ctx)ensure();for(var i=0;i<180&&!S.ready;i++){await sleep(1000);cfg();if(S.ctx)ensure()}if(!S.ready||S.loggedIn===false)return false;if(ok(v))return true;var x=await post('player',{videoId:v}),d=x&&x.videoDetails||{},id=d.videoId,c=uc(d.channelId)||uc(d.externalChannelId);if(id!==v||!c)return false;S.v2c.set(v,c);return ok(v,c)}catch(e){S.errors.push('direct '+e);return false}}
+-function gateDirectRoute(){try{if(R.busy||!w.location)return;var v=routeVideoId();if(!v||ok(v))return;R.busy=true;R.pending=v;R.hash=w.location.hash||('#/watch?v='+v);w.location.hash='#/';verifyDirectVideo(v).then(function(allowed){var same=R.pending===v,h=R.hash;R.busy=false;if(same){R.pending=null;R.hash=null}if(allowed&&same&&h)w.location.hash=h;else if(same&&typeof console!='undefined'&&console.log)console.log('[allowed-only] direct route blocked '+v)})}catch(e){R.busy=false}}
++async function verifyDirectVideo(v){if(!v)return false;if(S.ready&&allowedForPlayback(v,null,false))return true;try{if(await waitForScheduledSesameRoute(v))return true;cfg();if(S.ctx)ensure();for(var i=0;i<180&&!S.ready;i++){await sleep(1000);cfg();if(S.ctx)ensure()}if(!S.ready||S.loggedIn===false)return false;if(allowedForPlayback(v,null,false))return true;var x=await post('player',{videoId:v}),d=x&&x.videoDetails||{},id=d.videoId,c=uc(d.channelId)||uc(d.externalChannelId);if(id!==v||!c)return false;S.v2c.set(v,c);return allowedForPlayback(v,c,false)}catch(e){S.errors.push('direct '+e);return false}}
++function gateDirectRoute(){try{if(R.busy||!w.location)return;var v=routeVideoId();if(!v||allowedForPlayback(v,null,true))return;R.busy=true;R.pending=v;R.hash=w.location.hash||('#/watch?v='+v);w.location.hash='#/';verifyDirectVideo(v).then(function(allowed){var same=R.pending===v,h=R.hash;R.busy=false;if(same){R.pending=null;R.hash=null}if(allowed&&same&&h&&w.location.hash==='#/')w.location.hash=h;else if(same&&typeof console!='undefined'&&console.log)console.log('[allowed-only] direct route blocked '+v)})}catch(e){R.busy=false}}
+ function installRouteGate(){if(R.installed)return;R.installed=true;if(w.addEventListener)w.addEventListener('hashchange',function(){if(w.setTimeout)w.setTimeout(gateDirectRoute,0);else gateDirectRoute()});if(w.setTimeout)w.setTimeout(gateDirectRoute,0)}
+ 
+ async function response(r,u,b){try{var x=json(await r.clone().text());if(!x)return r;S.stripped=0;x=payload(u,x,b);if(S.stripped>0&&typeof console!='undefined'&&console.log)console.log('[allowed-only] stripped '+S.stripped+' video(s) from '+u.pathname);var h=new w.Headers(r.headers);h.delete('content-length');h.delete('content-encoding');return new w.Response(JSON.stringify(x),{status:r.status,statusText:r.statusText,headers:h})}catch(e){return r}}
+@@ -1501,7 +1594,7 @@
+ function mediaDecision(v){
+   var decision;
+   if(S.ready!==true)decision=!S.booting&&S.errors.length?'closed':'pending';
+-  else if(ok(v))decision='open';
++  else if(allowedForPlayback(v,null,true))decision='open';
+   else if(S.loggedIn===false)decision='closed';
+   // The account list can be ready before the player response has identified
+   // this video's owner. Unknown ownership is still pending; the real player
+@@ -1705,7 +1798,7 @@
+   }
+ }catch(e){}}
+ function guard(){if(!S.installed)return;try{if(typeof w.XMLHttpRequest=='function'){var q=w.XMLHttpRequest.prototype;if(q&&!q.__ttWrap){delete q.__ao;try{installXhr()}catch(e){S.armFail++}}else if(!S.xhrArmed&&S.arm){S.arm()}}if(typeof w.fetch=='function'&&(!w.fetch.__tt||!S.fetch0)){installFetch()}if(w.HTMLMediaElement)installMediaGuard()}catch(e){}}function install(){if(S.installed)return;S.installed=true;bridge();installFetch();installXhr();installMediaGuard();installRouteGate();installShuffleControls();cfg();renderStatus();watchStatus();watchMorningLifecycle();guard();if(typeof console!='undefined'&&console.log)console.log('[allowed-only] filter active ['+PLAYER_BUILD+']');if(S.ctx)ensure()}
+-w.__ttAllowedOnly={routerRevision:PLAYER_BUILD,install:install,state:S,allowed:ok,configure:cfg,filterTree:filter,blockPlayerResponse:player,collectLikedVideoIds:liked,collectAllChannelIds:channels,collectGuideSubscriptionIds:guide,responseChannelId:responseChannelId,rememberChannelPageVideos:rememberChannelPageVideos,collectPlaylistIds:collectPlaylistIds,collectPlaylistVideoIds:collectPlaylistVideoIds,playlistItems:playlistItems,addPlaylistShuffleControl:addPlaylistShuffleControl,shuffleOrder:shuffleOrder,startPlaylistShuffle:startPlaylistShuffle,installShuffleResolver:installShuffleResolver,playNextShuffled:playNextShuffled,learnAccountPlaylistResponse:learnAccountPlaylistResponse,processApiPayload:payload,collectMusicLibraryVideoIds:collectMusicLibraryVideoIds,collectMusicCollectionVideoIds:collectMusicCollectionVideoIds,collectMusicCollectionBrowseIds:collectMusicCollectionBrowseIds,collectPurchasedVideoIds:collectPurchasedVideoIds,accountLibraries:accountLibraries,refreshRecentAccountLibrary:refreshRecentAccountLibrary,startBackgroundEnrichment:startBackgroundEnrichment,continuationTokens:cont,firstVideoId:vid,firstChannelId:authcid,discoverChannelId:cid,videoOwnerChannelId:vcid,addPageStyle:addPageStyle,BLOCK_REASON:REASON,statusText:statusText,renderStatus:renderStatus,statusTick:statusTick,guard:guard,routeVideoId:routeVideoId,mediaDecision:mediaDecision,installMediaGuard:installMediaGuard,verifyDirectVideo:verifyDirectVideo,gateDirectRoute:gateDirectRoute,installRouteGate:installRouteGate,retryDelaySchedule:retryDelaySchedule,bootWithRetry:bootWithRetry,filtapi:filtapi,collectChannelNames:collectChannelNames,tileShouldStay:tileShouldStay,sweepDom:sweepDom,collectMorningProgress:collectMorningProgress,validMorningHistory:validMorningHistory,publishMorningProgress:publishMorningProgress,morningStatusPayload:morningStatusPayload,morningProgressFresh:morningProgressFresh,refreshMorningProgressOnFocus:refreshMorningProgressOnFocus,requestMorningProgress:requestMorningProgress,morningHistoryForRun:morningHistoryForRun,writeMorningProgress:writeMorningProgress,writeMorningPlaying:writeMorningPlaying,publishMorningPlaying:publishMorningPlaying,setSchoolBannerLease:setSchoolBannerLease,setMorningStartupLease:setMorningStartupLease,enrollInstalledMorningClock:enrollInstalledMorningClock,setMorningClockProjection:acceptMorningGuardProjection,setMorningMaintenanceNotice:applyMorningMaintenanceNotice,morningClockBlocksVideo:morningClockBlocksVideo};return w.__ttAllowedOnly;
++w.__ttAllowedOnly={routerRevision:PLAYER_BUILD,install:install,state:S,allowed:ok,configure:cfg,filterTree:filter,blockPlayerResponse:player,collectLikedVideoIds:liked,collectAllChannelIds:channels,collectGuideSubscriptionIds:guide,responseChannelId:responseChannelId,rememberChannelPageVideos:rememberChannelPageVideos,collectPlaylistIds:collectPlaylistIds,collectPlaylistVideoIds:collectPlaylistVideoIds,playlistItems:playlistItems,addPlaylistShuffleControl:addPlaylistShuffleControl,shuffleOrder:shuffleOrder,startPlaylistShuffle:startPlaylistShuffle,installShuffleResolver:installShuffleResolver,playNextShuffled:playNextShuffled,learnAccountPlaylistResponse:learnAccountPlaylistResponse,processApiPayload:payload,collectMusicLibraryVideoIds:collectMusicLibraryVideoIds,collectMusicCollectionVideoIds:collectMusicCollectionVideoIds,collectMusicCollectionBrowseIds:collectMusicCollectionBrowseIds,collectPurchasedVideoIds:collectPurchasedVideoIds,accountLibraries:accountLibraries,refreshRecentAccountLibrary:refreshRecentAccountLibrary,startBackgroundEnrichment:startBackgroundEnrichment,continuationTokens:cont,firstVideoId:vid,firstChannelId:authcid,discoverChannelId:cid,videoOwnerChannelId:vcid,addPageStyle:addPageStyle,BLOCK_REASON:REASON,statusText:statusText,renderStatus:renderStatus,statusTick:statusTick,guard:guard,routeVideoId:routeVideoId,mediaDecision:mediaDecision,installMediaGuard:installMediaGuard,verifyDirectVideo:verifyDirectVideo,gateDirectRoute:gateDirectRoute,installRouteGate:installRouteGate,retryDelaySchedule:retryDelaySchedule,bootWithRetry:bootWithRetry,filtapi:filtapi,collectChannelNames:collectChannelNames,tileShouldStay:tileShouldStay,sweepDom:sweepDom,collectMorningProgress:collectMorningProgress,validMorningHistory:validMorningHistory,publishMorningProgress:publishMorningProgress,morningStatusPayload:morningStatusPayload,morningProgressFresh:morningProgressFresh,refreshMorningProgressOnFocus:refreshMorningProgressOnFocus,requestMorningProgress:requestMorningProgress,morningHistoryForRun:morningHistoryForRun,writeMorningProgress:writeMorningProgress,writeMorningPlaying:writeMorningPlaying,publishMorningPlaying:publishMorningPlaying,setSchoolBannerLease:setSchoolBannerLease,setMorningStartupLease:setMorningStartupLease,setScheduledSesameLease:setScheduledSesameLease,enrollInstalledMorningClock:enrollInstalledMorningClock,setMorningClockProjection:acceptMorningGuardProjection,setMorningMaintenanceNotice:applyMorningMaintenanceNotice,morningClockBlocksVideo:morningClockBlocksVideo};return w.__ttAllowedOnly;
+ });
+ 
+ ;(function(g){

@@ -1,0 +1,118 @@
+--- a/onn_session_policy/controller.py
++++ b/onn_session_policy/controller.py
+@@ -4,6 +4,7 @@
+ from enum import Enum
+ import json
+ import os
++import re
+ from pathlib import Path
+ import time
+ 
+@@ -16,7 +17,7 @@
+ from .guard_continuity import Rebind as SignedMorningRebind, Decision as GuardRebindDecision, Media as GuardRebindMedia
+ from .diagnostic_recovery import (DiagnosticPhase, DiagnosticRecoveryGrant, parse_arm_request,
+     arm_allowed as diagnostic_arm_allowed, claim_allowed as diagnostic_claim_allowed,
+-    revocation_reason as diagnostic_revocation_reason)
++    authorized as diagnostic_allowed, revocation_reason as diagnostic_revocation_reason)
+ from .policy import (
+     Authentication, Availability, FaultFence, Intent, Observer, Phase, Playback, Playing, PolicyState, Recovery, Rollout, SessionMode, Source, STATUS_MAX_AGE_MS, OBSERVATION_MAX_AGE_MS, VOLUME_CODES,
+     apply_status, begin_phone_key, failed_status, guard_required, live_session,
+@@ -44,6 +45,50 @@
+     return (second.sample_wall_ms - first.sample_wall_ms >= 200
+             and second.position_seconds - first.position_seconds >= 0.2)
+ 
++
++
++def scheduled_sesame_projection(state, mono, wall, player_package):
++    """Only a scoped signed Guard-selected Sesame episode, never an input route."""
++    snapshot = state.snapshot
++    b = snapshot.school_banner if snapshot is not None else None
++    if (b is None or not b.scheduled_admission or b.diagnostic
++            or snapshot.foreground_package != player_package
++            or snapshot.authentication != Authentication.CLEAR
++            or snapshot.session_mode != SessionMode.SCHEDULED
++            or snapshot.rollout != Rollout.ENABLED
++            or snapshot.session.id != b.run_id
++            or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", b.run_id, flags=re.I)
++            or not recovery_context_allowed(state, mono, wall)
++            or not b.started_at_ms <= wall < b.expires_at_ms
++            or not 0 < b.startup_deadline_ms - b.started_at_ms <= 300_000):
++        return None
++    if b.pipeline_diagnostic and not diagnostic_allowed(state, mono, wall, b.run_id):
++        return None
++    session = snapshot.session
++    if session.phase == Phase.MORNING_STARTING and b.phase == "starting":
++        auth = snapshot.startup_authentication
++        v = b.candidate_video_id
++        expiry = min(b.startup_deadline_ms, b.fallback_at_ms, b.expires_at_ms, wall + 11_500)
++        phase = "starting"
++        if (auth is None or auth.state != StartupGrantState.SUCCEEDED or auth.run_id != b.run_id
++                or not b.started_at_ms <= auth.issued_wall_ms <= wall):
++            return None
++    elif (session.phase == Phase.ACTIVE and b.phase in ("waiting", "active")
++            and session.video_id == b.video_id):
++        v, expiry, phase = b.video_id, min(session.expires_at_ms, b.expires_at_ms, wall + 11_500), "playing"
++    else:
++        return None
++    if not isinstance(v, str) or re.fullmatch(r"[A-Za-z0-9_-]{11}",v) is None or expiry <= wall:
++        return None
++    w = snapshot.morning_witness
++    # When enrolled, additionally require the independent Guard's first-dispatch reservation.
++    # Unenrolled boxes still use the in-package signature-protected helper bind above.
++    if w is not None and (w.epoch != b.run_id or w.selected_video != v
++            or not w.first_dispatch_reserved or w.stop or w.paired_navigation_sequence != w.paired_at_admission):
++        return None
++    return {"schema":1, "source":"signed-morning-guard", "phase":phase, "run_id":b.run_id,
++            "video_id":v, "started_at_ms":b.started_at_ms, "deadline_ms":b.startup_deadline_ms,
++            "sampled_ms":wall, "expires_ms":expiry}
+ 
+ 
+ class RecoveryMode(str, Enum):
+@@ -999,7 +1044,7 @@
+                 exact=(witness.selected_video if witness is not None
+                         and witness.epoch==request[0].admitted.epoch
+                         and witness.process_incarnation==request[0].admitted.process_incarnation
+-                        and witness.paired_input_sequence==witness.paired_at_admission
++                        and witness.paired_navigation_sequence==witness.paired_at_admission
+                         and witness.first_dispatch_reserved and not witness.stop else "") or ""
+                 # Only Guard's already-reserved exact episode may survive the temporary lease.
+                 # Until then an empty ID protects the player without launching anything.
+@@ -1013,9 +1058,38 @@
+         except (AdapterError,OSError,ValueError,asyncio.TimeoutError):
+             log("morning_rebind_player_lease_unavailable")
+ 
++    async def _update_scheduled_sesame(self):
++        # Existing local scheduled worker. Do not relaunch a video or grant anything
++        # during an observer rebind gap, a stop, or to a changed snapshot generation.
++        def requested():
++            if (self.stop_requested.is_set() or self.state.morning_rebind_quarantined
++                    or not native_observer_live(self.guard.monitor,mono_ms())
++                    or self.guard.phase != GuardPhase.RUNNING):
++                return None
++            return scheduled_sesame_projection(self.state,mono_ms(),wall_ms(),self.config.player_package)
++        def identity(x):
++            return (x["run_id"],x["video_id"],x["phase"]) if x is not None else None
++        if requested() is None and getattr(self,"_sesame_player_lease_owner",None) is None:
++            return
++        try:
++            async with self._media_lock:
++                if not await self.debugger_forward.ensure(mono_ms()):
++                    return
++                current=requested()
++                if await self._run_cdp(self.media.set_scheduled_sesame,current):
++                    self._sesame_player_lease_owner=identity(current)
++                    # Termination or different work may have arrived during transport.
++                    if current is not None and identity(requested())!=identity(current):
++                        if await self._run_cdp(self.media.set_scheduled_sesame,None):
++                            self._sesame_player_lease_owner=None
++        except (AdapterError,OSError,ValueError,asyncio.TimeoutError):
++            # An unrenewed permit self-expires; no grant on missing transport.
++            pass
++
+     async def _morning_startup_loop(self):
+         while not self.stop_requested.is_set():
+             cycle = mono_ms()
++            await self._update_scheduled_sesame()
+             if self.state.morning_rebind_quarantined:
+                 await self._keep_quarantined_player_closed()
+                 await self._pause(max(0.05,2-(mono_ms()-cycle)/1000))

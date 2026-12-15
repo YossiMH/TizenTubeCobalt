@@ -1,0 +1,18 @@
+--- a/onn_session_policy/media.py
++++ b/onn_session_policy/media.py
+@@ -163,6 +163,15 @@
+         got=response.get("result",{}).get("result",{})
+         return (not response.get("error") and not response.get("result",{}).get("exceptionDetails")
+                 and got.get("type")=="boolean" and got.get("value") is True)
++
++    def set_scheduled_sesame(self, projection):
++        """Give only the authenticated native run's scoped exact media permission."""
++        payload = json.dumps(projection, ensure_ascii=True, separators=(",", ":"))
++        expr = ("(()=>{const a=window.__ttAllowedOnly;"
++                "return !!(a&&typeof a.setScheduledSesameLease==='function'"
++                "&&a.setScheduledSesameLease(" + payload + "));})()")
++        response, _ = self._evaluate(expr)
++        return response.get("result", {}).get("result", {}).get("value") is True
+ 
+     def startup_idle_evidence(self):
+         """True only for a visible initialized player shell with no route or media source.
