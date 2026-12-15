@@ -111,6 +111,27 @@ class ReplacementBoundary(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([],self.client.events)
         self.assertEqual(before,self.c.recovery_store.read())
 
+    async def test_prior_unbound_restart_record_admits_only_independent_finite_shadow(self):
+        self.setup_state(RecoveryHold(None,wall_ms()-10000,"controller_restart"))
+        disk=self.c.recovery_store.read()
+        snap=self.c.state.snapshot
+        s=snap.school_banner
+        w=snap.morning_witness
+        self.open()
+        self.assertFalse(self.c.state.morning_rebind_quarantined) # ordinary path still fenced
+        self.c.state=replace(self.c.state,snapshot=replace(snap,
+            school_banner=replace(s,pipeline_diagnostic=True,diagnostic_alarm_wall_ms=w.start_wall_ms,
+                diagnostic_run_id=RUN,expires_at_ms=w.start_wall_ms+175000),
+            morning_witness=replace(w,diagnostic=True,deadline_wall_ms=w.start_wall_ms+175000)))
+        self.open()
+        await self.check()
+        self.become_old_enough()
+        await self.check()
+        self.assertEqual(["morning_rebind_suspend","morning_rebind_consider","morning_history",
+                          "morning_rebind_history_ready"],self.client.events)
+        self.assertEqual(disk,self.c.recovery_store.read())
+        self.assertEqual("controller_restart",self.c.state.recovery_hold.reason)
+
     async def test_a_real_phone_veto_or_unknown_media_cannot_release_the_gap(self):
         self.setup_state()
         self.open()
