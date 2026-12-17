@@ -8,7 +8,7 @@ This covers native playlist identity at shuffle start and after a video ends, th
 
 ## Optional real browser/media fixture
 
-This harness uses a fresh headless Chromium/Edge profile, a loopback-only server, actual keyboard activation and media playback, and test renderer/navigation shapes. It exercises all seven fixture entry shapes in three modes. It is not evidence that an actual Android TV contains these surfaces. It deliberately expects the baseline to exhibit the previous missing list context and missing player control.
+This harness uses a fresh headless Chromium/Edge profile, a loopback-only server, actual keyboard activation and media playback, and test renderer/navigation shapes. It exercises seven named fixture entry contexts with a common modeled playlist-details dispatcher in three modes. It is not evidence that an actual Android TV contains these surfaces. It deliberately expects the baseline to exhibit the previous missing list context and missing player control.
 
 Generate a small, rights-free local video with FFmpeg:
 
@@ -18,7 +18,7 @@ Save an exact pre-change player script and the candidate script, choose an exist
 
     node tools/tizentube_playlist_browser_test.cjs baseline.js candidate.js clip.webm CHROMIUM_PATH PRIVATE_SCRATCH
 
-To isolate a double-advance regression, add `--retired-media-only`: start one video, advance manually to a new visible video, and let the retired video element emit its own real `ended` after the next route is playing. The event must not skip the new video or dispatch again. A second case advances twice, then lets two actual retired media elements independently finish while a third is playing. Neither may hand off to native autoplay.
+To isolate a double-advance regression, add `--retired-media-only`: start one video, advance manually to a new visible video, and let the retired video element emit its own real `ended` after the next route is playing. The event must not skip the new video or dispatch again. A second case advances twice, then lets two actual retired media elements independently finish while a third is playing. Neither may hand off to native autoplay. Use `--late-playing-only` to isolate a different race: the next route is acknowledged before its source loads, the old visible media plays again and genuinely ends, and only the actually loaded successor may advance. The normal toggle checks also require zero actual seek events in both directions.
 
 The scratch directory must already exist. The JSON receipt reports a genuine old-code red and each successful browser-fixture case. No YouTube credentials, access, physical TV, audio output, opening an interactive browser, third-party machine, or automated deployment is required.
 ## Physical run matrix

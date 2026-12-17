@@ -11,7 +11,7 @@ const otherList = 'PLSynthetic_02';
 const ids = ['fixture0001','fixture0002','fixture0003','fixture0004'];
 const blocked = 'blocked0001';
 const context = {client:{clientName:'TVHTML5'}};
-const names = ['header-identity','in-player-toggle','scope-safety','native-next','native-next-boundaries','native-player-control','retired-media-ended','older-retired-media-ended','enable-on-playing-video'];
+const names = ['header-identity','in-player-toggle','scope-safety','native-next','native-next-boundaries','native-player-control','retired-media-ended','older-retired-media-ended','retired-media-late-playing','enable-on-playing-video'];
 if (!process.argv[3]) {
   const spawn = require('node:child_process').spawnSync;
   for (const name of names) {
@@ -225,6 +225,23 @@ const tests={
     assert.equal(commands.length,after,'neither retired element issues its own watch command');
     assert(ended(playing).stopped,'the currently owned real ending still advances');
     assert.equal(commands.length,after+1);
+  },
+  'retired-media-late-playing':async()=>{
+    await begin();
+    const old=readyMedia(current().videoId);
+    nativeNext();hashSettled();
+    const following=current().videoId, before=commands.length;
+    // Hash now acknowledges the planned watch; old video may still rebuffer/emit `playing`.
+    emit('playing',{target:old,isTrusted:true,timeStamp:110});
+    assert.equal(S.shuffleQueue.activeMedia,null,'late trusted old-source playing cannot own the route that merely acknowledged');
+    assert(ended(old).stopped,'the old source must not progress or enter native autoplay');
+    assert.equal(commands.length,before);
+    old.currentSrc='https://media.invalid/'+following;
+    old.ended=false;
+    emit('playing',{target:old,isTrusted:true,timeStamp:120});
+    assert.equal(S.shuffleQueue.activeMedia.id,following,'reused element can prove the new source');
+    assert(ended(old).stopped);
+    assert.equal(commands.length,before+1,'new owned source must not lose its actual successor');
   },
   'enable-on-playing-video':async()=>{
     setRoute(ids[1],list);

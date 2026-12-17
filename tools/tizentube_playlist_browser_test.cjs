@@ -4,8 +4,8 @@
 const assert=require('node:assert/strict'), fs=require('node:fs'),path=require('node:path');
 const cp=require('node:child_process'),http=require('node:http');
 const [baseline,overlay,clip,chrome,stage,option]=process.argv.slice(2);
-const raceOnly=option==='--retired-media-only';
-assert(option===undefined||raceOnly,'unknown browser fixture option');
+const raceOnly=option==='--retired-media-only', lateOnly=option==='--late-playing-only';
+assert(option===undefined||raceOnly||lateOnly,'unknown browser fixture option');
 for(const p of [baseline,overlay,clip,chrome,stage])assert(p);
 const sources={base:fs.readFileSync(baseline,'utf8'),candidate:fs.readFileSync(overlay,'utf8')};
 const video=fs.readFileSync(clip);
@@ -15,7 +15,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function boot(mode, app, list, ids){
  const base=location.origin;
  let media=document.querySelector('video'); const panel=document.querySelector('#panel');
- const pass=[],native=[],events=[],faults=[],dispatch=[];
+ const pass=[],native=[],events=[],faults=[],dispatch=[]; let seekCount=0;
  const W={performance,console:{log(){},warn(){}}, setTimeout:setTimeout.bind(window),clearTimeout:clearTimeout.bind(window)};
  const loaded={exports:{}};
  new Function('window','module',app)(W,loaded);
@@ -31,7 +31,7 @@ function boot(mode, app, list, ids){
  S.playlistMembers.set('VL'+list,new Set(ids));
  S.shuffleControls.add('VL'+list);
  Math.random=()=>0;
- let source=null, endCount=0, owner=null, lastMedia=null, splitOnNext=false, holdOld=false; const retired=[];
+ let source=null, endCount=0, owner=null, lastMedia=null, splitOnNext=false, holdOld=false, deferNext=false, deferred=null; const retired=[],readyEvents=[];
  function nav(hash){location.hash=hash;}
  function current(){
    const q=new URLSearchParams(location.hash.split('?')[1]||'');
@@ -40,6 +40,7 @@ function boot(mode, app, list, ids){
  function playClip(w){
    if(!ids.includes(w.videoId)){faults.push('ineligible command');return;}
    nav('#/watch?v='+w.videoId+(w.playlistId?'&list='+w.playlistId:''));
+    if(deferNext){deferNext=false;deferred=w;return;}
    if(splitOnNext){
      splitOnNext=false;
      media.style.display='none';retired.push(media);
@@ -54,6 +55,11 @@ function boot(mode, app, list, ids){
    const q=current(),i=ids.indexOf(q.id);
    if(q.list===list&&i>=0&&i+1<ids.length)playClip({videoId:ids[i+1],playlistId:list});
  }
+ document.addEventListener('playing',e=>{
+   if(e.target.tagName==='VIDEO'&&e.target.currentSrc)readyEvents.push({trusted:e.isTrusted,route:current().id,
+       source:new URL(e.target.currentSrc).searchParams.get('clip'),foreground:e.target===media});
+ },true);
+ document.addEventListener('seeking',e=>{if(e.target===media)seekCount++;},true);
  document.addEventListener('ended',e=>{
    if(e.target.tagName!=='VIDEO')return;
    const ev=e.target;
@@ -123,13 +129,16 @@ function boot(mode, app, list, ids){
    rate(v){media.playbackRate=v;return media.playbackRate;},
    split(hold=false){splitOnNext=true;holdOld=hold;return retired.length;},
     release(i){const v=retired[i];if(!v)throw Error('no retired media');v.playbackRate=12;v.play().catch(e=>faults.push('retired.play:'+e.name));},
-   schedulerTick(){render();},
+   defer(){deferNext=true;},
+    rebuffer(){media.pause();media.playbackRate=4;media.play().catch(e=>faults.push('rebuffer:'+e.name));return true;},
+    attach(){const p=deferred;if(!p)return false;deferred=null;playClip(p);return true;},
+    schedulerTick(){render();},
    sample(){
      const s=current();
-     return {mode,...s,retiredEnds:events.filter(e=>e.retired),front:document.visibilityState==='visible',focus:document.activeElement.id,
+     return {mode,...s,readyEvents,retiredEnds:events.filter(e=>e.retired),front:document.visibilityState==='visible',focus:document.activeElement.id,
        controls:[...panel.querySelectorAll('button')].map(b=>[b.id,b.textContent]),
        media:{t:media.currentTime,ready:media.readyState,paused:media.paused,duration:media.duration,source:media.currentSrc?new URL(media.currentSrc).searchParams.get('clip'):null},
-       lastMedia,lastEnd:events.at(-1)||null,endCount,errors:[...faults],
+       lastMedia,lastEnd:events.at(-1)||null,endCount,seekCount,errors:[...faults],
        queue:S.shuffleQueue?{list:S.shuffleQueue.playlistId||null,current:S.shuffleQueue.current,remaining:S.shuffleQueue.ids.slice()}:null,
        lastClick:dispatch.at(-1)||null,lastNative:native.at(-1)||null,nativeCount:native.length,dispatchCount:dispatch.length};
    }
@@ -180,7 +189,10 @@ const rows=[];
   throw Error(label+' : '+JSON.stringify(last));
  }
  async function open(mode){
-  await c('Page.navigate',{url:origin+'/?mode='+mode}); await c('Page.bringToFront'); await c('Emulation.setFocusEmulationEnabled',{enabled:true});
+  await c('Page.bringToFront'); await c('Emulation.setFocusEmulationEnabled',{enabled:true});
+  // Request ordinary navigation while the command can still acknowledge from
+  // this page; do not block on CDP's page-loader acknowledgement racing unload.
+  assert.equal(await ev('setTimeout(()=>location.replace('+JSON.stringify(origin+'/?mode='+mode)+'),75); true'),true);
   await wait(s=>s.mode===mode&&s.hash.startsWith('#/entry'),'ready '+mode);
  }
  async function key(id){
@@ -204,7 +216,7 @@ const rows=[];
   const b=await wait(s=>filter(s)&&s.id===a.id&&s.media.source===a.id&&s.front&&s.media.t-a.media.t>=.12,label+' advances');
   return [a,b];
  }
- if(!raceOnly){
+ if(!raceOnly&&!lateOnly){
  await open('base');
  await route('search');
  await key('shuffle');
@@ -247,6 +259,7 @@ const rows=[];
   await key('toggle');
   await wait(s=>s.queue?.current===tracks[0]&&s.controls.some(([n,t])=>n==='toggle'&&t==='Turn shuffle off'),surface+' toggle on');
   const [,v2]=await moving(s=>s.id===v1.id&&s.list===playlist&&s.media.t>=v1.media.t,surface+' preserve playback when toggled on');
+  assert.equal(v2.seekCount,v1.seekCount,surface+' enabling shuffle must not seek');
   const ahead=v2.queue.remaining[0];
   await key('next');
   const [,v3]=await moving(s=>s.id===ahead&&s.list===playlist,surface+' take shuffled next');
@@ -254,11 +267,13 @@ const rows=[];
   await key('toggle');
   await wait(s=>s.queue===null&&s.controls.some(([n,t])=>n==='toggle'&&t==='Turn shuffle on'),surface+' toggle off');
   const [,v4]=await moving(s=>s.id===v3.id&&s.list===playlist&&s.media.t>=v3.media.t,surface+' preserve playback when toggled off');
+  assert.equal(v4.seekCount,v3.seekCount,surface+' disabling shuffle must not seek');
   await key('next');
   const [,v5]=await moving(s=>s.id===tracks[i+1]&&s.list===playlist,surface+' return to native order');
-  rows.push({mode:'fixture-entry',surface,scenario:'toggle_while_playing',list:playlist,beforeOn:v1.media.t,afterOn:v2.media.t,shuffled:v3.id,beforeOff:v3.media.t,afterOff:v4.media.t,ordinaryNext:v5.id});
+  rows.push({mode:'fixture-entry',surface,scenario:'toggle_while_playing',list:playlist,beforeOn:v1.media.t,afterOn:v2.media.t,shuffled:v3.id,beforeOff:v3.media.t,afterOff:v4.media.t,seekDeltaOn:v2.seekCount-v1.seekCount,seekDeltaOff:v4.seekCount-v3.seekCount,ordinaryNext:v5.id});
  }
  }else await open('candidate');
+ if(!lateOnly){
  await route('retired-media-control');
  await key('shuffle');
  const [,v0]=await moving(s=>s.list===playlist&&s.queue,'starting retired-media race');
@@ -303,6 +318,34 @@ const rows=[];
  assert.equal(second.media.source,a2.id);
  assert.equal(second.nativeCount,a2.nativeCount,'neither retired VIDEO dispatched any native action');
  rows.push({mode:'candidate',scenario:'older_retired_video_element',current:a2.id,retiredEnds:second.retiredEnds.slice(earlier)});
+ }
+ await route('late-playing-control');
+ await key('shuffle');
+ const [,preload]=await moving(s=>s.list===playlist&&s.queue,'real old playback prior to next');
+ const selected=preload.queue.remaining[0];
+ await ev('window.H.defer()');
+ await key('next');
+ const gap=await wait(s=>s.id===selected&&s.media.source===preload.id,'new watch hash acknowledged with old video still visible');
+ await ev('window.H.rebuffer()');
+ const pulse=await wait(s=>s.readyEvents.length>gap.readyEvents.length,'actual old media rebuffer playing');
+ const latePulse=pulse.readyEvents.at(-1);
+ assert.deepEqual(latePulse,{trusted:true,route:selected,source:preload.id,foreground:true});
+ const oldFinished=await wait(s=>s.endCount>gap.endCount&&s.lastEnd.source===preload.id,'real old end before new source attaches',14000);
+ assert.equal(oldFinished.lastEnd.isTrusted,true);
+ await sleep(200);
+ const noSkip=await ss();
+ assert.equal(noSkip.id,selected,'a trusted late old playing must not relabel the old source and skip the successor');
+ assert.equal(noSkip.nativeCount,gap.nativeCount,'no additional native dispatch from the delayed playing/end pair');
+ assert.equal(await ev('window.H.attach()'),true);
+ const [,resumed]=await moving(s=>s.id===selected&&s.list===playlist,'new source on reused VIDEO legitimately plays');
+ const next=await naturalLate(resumed.queue.remaining[0],selected);
+ rows.push({mode:'candidate',scenario:'late_old_playing_before_new_source',latePlaying:latePulse,oldEnd:oldFinished.lastEnd,
+   selected:resumed.id,next:next.id,newPosition:resumed.media.t});
+ async function naturalLate(id,at){
+   const base=await ss();await ev('window.H.rate(4)');
+   const [,n]=await moving(s=>s.list===playlist&&s.id===id&&s.endCount>base.endCount,'legitimate reused element completed its actual selected clip');
+   assert(n.lastEnd.isTrusted&&n.lastEnd.source===at&&n.lastEnd.retired===false);return n;
+ }
  fs.writeFileSync(path.join(stage,'real-media-playlist-receipt.json'),JSON.stringify(rows,null,2)+'\n');
  console.log(JSON.stringify({scope:'local Chromium real input and media; fixture TV renderer/routes, not production Onn',reported:rows.length,rows},null,2));
  await c('Browser.close').catch(()=>{});

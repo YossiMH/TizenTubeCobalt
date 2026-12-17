@@ -450,7 +450,9 @@ function ownPlaylistPlayback(q,m,evt){
   if(!q||!view||view.videoId!==q.current||view.id.slice(2)!==q.playlistId
     ||!m||m!==visiblePlaylistVideo()||m.paused||m.ended||!(m.readyState>=2)
     ||typeof m.currentSrc!=="string"||!m.currentSrc)return false;
-  if(evt&&evt.isTrusted!==true)return false;
+  // The watch hash can move before the player demotes its old visible video.
+  // A fresh playing event on that exact retired source isn't the successor.
+  if(isRetiredPlaylistMedia(q,m)||evt&&evt.isTrusted!==true)return false;
   var stamp=evt&&Number(evt.timeStamp);
   q.activeMedia={id:view.videoId,element:m,source:m.currentSrc,stamp:Number.isFinite(stamp)&&stamp>0?stamp:null};
   return true;
@@ -460,6 +462,9 @@ function retirePlaylistMedia(q){
   // Keep ownership for any earlier element still alive without retaining the element.
   if(!q.retiredMedia)q.retiredMedia=new WeakMap();
   q.retiredMedia.set(old.element,old.source);
+}
+function isRetiredPlaylistMedia(q,m){
+  return Boolean(q.retiredMedia&&q.retiredMedia.get(m)===m.currentSrc);
 }
 function matchesPlaylistMedia(owner,media){return !!(owner&&owner.element===media&&owner.source===media.currentSrc)}
 function activeWatchShuffle(){
@@ -608,7 +613,7 @@ function installShuffleControls(){
     var q=active.q,owner=q.activeMedia,time=Number(e.timeStamp);
     // A trusted native event on a retired element must neither advance our
     // queue nor fall through to native autoplay for the current clip.
-    if(q.retiredMedia&&q.retiredMedia.get(m)===m.currentSrc&&!matchesPlaylistMedia(owner,m)){e.stopImmediatePropagation();return}
+    if(isRetiredPlaylistMedia(q,m)&&!matchesPlaylistMedia(owner,m)){e.stopImmediatePropagation();return}
     if(!matchesPlaylistMedia(owner,m)||owner.id!==q.current||active.view.videoId!==q.current||m!==visiblePlaylistVideo())return;
     if(owner.stamp!==null&&Number.isFinite(time)&&time>0&&time<owner.stamp){e.stopImmediatePropagation();return}
     if(playNextShuffled()||finishWatchShuffle(q))e.stopImmediatePropagation();
