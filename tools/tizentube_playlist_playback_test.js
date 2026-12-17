@@ -11,7 +11,7 @@ const otherList = 'PLSynthetic_02';
 const ids = ['fixture0001','fixture0002','fixture0003','fixture0004'];
 const blocked = 'blocked0001';
 const context = {client:{clientName:'TVHTML5'}};
-const names = ['header-identity','in-player-toggle','scope-safety','native-next','native-next-boundaries','native-player-control','retired-media-ended','older-retired-media-ended','retired-media-late-playing','enable-on-playing-video'];
+const names = ['header-identity','in-player-toggle','scope-safety','native-next','native-next-boundaries','native-player-control','retired-media-ended','older-retired-media-ended','retired-media-late-playing','toggle-after-native-next-before-media','enable-on-playing-video'];
 if (!process.argv[3]) {
   const spawn = require('node:child_process').spawnSync;
   for (const name of names) {
@@ -242,6 +242,28 @@ const tests={
     assert.equal(S.shuffleQueue.activeMedia.id,following,'reused element can prove the new source');
     assert(ended(old).stopped);
     assert.equal(commands.length,before+1,'new owned source must not lose its actual successor');
+  },
+  'toggle-after-native-next-before-media':async()=>{
+    setRoute(ids[0],list);
+    const old=readyMedia(ids[0]);
+    nativeNext();                           // This still belongs to native normal playback.
+    assert.equal(commands.at(-1).signalAction.signal,'PLAYER_PLAY_NEXT');
+    setRoute(ids[1],list);hashSettled();      // Native hash commits before replacement media.
+    nativeControl('TT_APPROVED_SHUFFLE_TOGGLE');
+    await new Promise(setImmediate);
+    assert(S.shuffleQueue&&S.shuffleQueue.current===ids[1],'toggle still enables shuffle for the requested playlist');
+    assert(!S.shuffleQueue.activeMedia,'old normal-mode media is not the new clip before its source attaches');
+    emit('playing',{target:old,isTrusted:true,timeStamp:110});
+    assert(!S.shuffleQueue.activeMedia,'known old normal-mode media cannot acquire the new clip through late playing');
+    const before=commands.length;
+    assert(ended(old).stopped,'known old normal-mode source is quarantined in the new shuffled queue');
+    assert.equal(commands.length,before);
+    old.currentSrc='https://media.invalid/'+ids[1];
+    old.ended=false;
+    emit('playing',{target:old,isTrusted:true,timeStamp:120});
+    assert.equal(S.shuffleQueue.activeMedia.id,ids[1]);
+    assert(ended(old).stopped);
+    assert.equal(commands.length,before+1);
   },
   'enable-on-playing-video':async()=>{
     setRoute(ids[1],list);

@@ -4,8 +4,8 @@
 const assert=require('node:assert/strict'), fs=require('node:fs'),path=require('node:path');
 const cp=require('node:child_process'),http=require('node:http');
 const [baseline,overlay,clip,chrome,stage,option]=process.argv.slice(2);
-const raceOnly=option==='--retired-media-only', lateOnly=option==='--late-playing-only';
-assert(option===undefined||raceOnly||lateOnly,'unknown browser fixture option');
+const raceOnly=option==='--retired-media-only', lateOnly=option==='--late-playing-only', toggleGapOnly=option==='--toggle-gap-only';
+assert(option===undefined||raceOnly||lateOnly||toggleGapOnly,'unknown browser fixture option');
 for(const p of [baseline,overlay,clip,chrome,stage])assert(p);
 const sources={base:fs.readFileSync(baseline,'utf8'),candidate:fs.readFileSync(overlay,'utf8')};
 const video=fs.readFileSync(clip);
@@ -216,7 +216,7 @@ const rows=[];
   const b=await wait(s=>filter(s)&&s.id===a.id&&s.media.source===a.id&&s.front&&s.media.t-a.media.t>=.12,label+' advances');
   return [a,b];
  }
- if(!raceOnly&&!lateOnly){
+ if(!raceOnly&&!lateOnly&&!toggleGapOnly){
  await open('base');
  await route('search');
  await key('shuffle');
@@ -273,7 +273,7 @@ const rows=[];
   rows.push({mode:'fixture-entry',surface,scenario:'toggle_while_playing',list:playlist,beforeOn:v1.media.t,afterOn:v2.media.t,shuffled:v3.id,beforeOff:v3.media.t,afterOff:v4.media.t,seekDeltaOn:v2.seekCount-v1.seekCount,seekDeltaOff:v4.seekCount-v3.seekCount,ordinaryNext:v5.id});
  }
  }else await open('candidate');
- if(!lateOnly){
+ if(!lateOnly&&!toggleGapOnly){
  await route('retired-media-control');
  await key('shuffle');
  const [,v0]=await moving(s=>s.list===playlist&&s.queue,'starting retired-media race');
@@ -319,6 +319,7 @@ const rows=[];
  assert.equal(second.nativeCount,a2.nativeCount,'neither retired VIDEO dispatched any native action');
  rows.push({mode:'candidate',scenario:'older_retired_video_element',current:a2.id,retiredEnds:second.retiredEnds.slice(earlier)});
  }
+ if(!toggleGapOnly){
  await route('late-playing-control');
  await key('shuffle');
  const [,preload]=await moving(s=>s.list===playlist&&s.queue,'real old playback prior to next');
@@ -341,6 +342,33 @@ const rows=[];
  const next=await naturalLate(resumed.queue.remaining[0],selected);
  rows.push({mode:'candidate',scenario:'late_old_playing_before_new_source',latePlaying:latePulse,oldEnd:oldFinished.lastEnd,
    selected:resumed.id,next:next.id,newPosition:resumed.media.t});
+ }
+ if(!lateOnly&&!raceOnly){
+ await route('normal-next-toggle-gap');
+ await key('normal');
+ const [,base]=await moving(s=>s.list===playlist&&s.id===tracks[0]&&!s.queue,'normal mode actually played the predecessor');
+ await ev('window.H.defer()');
+ await key('next');
+ const gap=await wait(s=>s.id===tracks[1]&&s.media.source===base.id&&!s.queue,'native normal Next acknowledges the following watch before attaching its new media');
+ await key('toggle');
+ const enabled=await wait(s=>s.queue?.current===tracks[1]&&s.media.source===base.id,'enable shuffle while positively known normal predecessor is still visible');
+ assert(enabled.controls.some(([n,t])=>n==='toggle'&&t==='Turn shuffle off'));
+ assert.equal(enabled.seekCount,gap.seekCount,'toggle must not seek or replace old playback while waiting');
+ await ev('window.H.rebuffer()');
+ const pulse=await wait(s=>s.readyEvents.length>gap.readyEvents.length,'actual known old media again reports playing');
+ assert.deepEqual(pulse.readyEvents.at(-1),{trusted:true,route:tracks[1],source:base.id,foreground:true});
+ const retired=await wait(s=>s.endCount>gap.endCount&&s.lastEnd.source===base.id,'real predecessor reached its ending',14000);
+ assert(retired.lastEnd.isTrusted);
+ await sleep(200);
+ const held=await ss();
+ assert.equal(held.id,tracks[1],'enabling after native Next must not consume the unloaded clip');
+ assert.equal(held.nativeCount,enabled.nativeCount,'no extra action before the correct source attachment');
+ assert.equal(await ev('window.H.attach()'),true);
+ const [,newClip]=await moving(s=>s.id===tracks[1]&&s.list===playlist&&s.queue?.current===tracks[1],'actual selected clip starts without a mode reset');
+ const successor=await naturalLate(newClip.queue.remaining[0],newClip.id);
+ rows.push({mode:'candidate',scenario:'normal_next_toggle_during_attach_gap',oldPlay:pulse.readyEvents.at(-1),oldEnd:retired.lastEnd,
+   selected:newClip.id,successor:successor.id,provedStarted:newClip.media.t,seekDelta:enabled.seekCount-gap.seekCount});
+ }
  async function naturalLate(id,at){
    const base=await ss();await ev('window.H.rate(4)');
    const [,n]=await moving(s=>s.list===playlist&&s.id===id&&s.endCount>base.endCount,'legitimate reused element completed its actual selected clip');

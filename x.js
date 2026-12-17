@@ -445,21 +445,33 @@ function visiblePlaylistVideo(){
     return found;
   }catch(e){return null}
 }
-function ownPlaylistPlayback(q,m,evt){
+// Playback evidence has to survive a transition from normal mode to shuffle.
+var playlistMediaWitnesses=new WeakMap();
+function lookupPlaylistMedia(m){
+  var mark=m&&playlistMediaWitnesses.get(m);
+  return mark&&mark.source===m.currentSrc?mark:null;
+}
+function witnessPlaylistPlaying(view,m,evt){
+  if(!view||!m||m!==visiblePlaylistVideo()||m.paused||m.ended||!(m.readyState>=2)
+    ||typeof m.currentSrc!=="string"||!m.currentSrc||evt.isTrusted!==true)return null;
+  var previous=lookupPlaylistMedia(m);
+  if(previous&&previous.id!==view.videoId)return null;
+  var stamp=Number(evt.timeStamp);
+  var mark={id:view.videoId,element:m,source:m.currentSrc,stamp:Number.isFinite(stamp)&&stamp>0?stamp:null};
+  playlistMediaWitnesses.set(m,mark);
+  return mark;
+}
+function ownPlaylistPlayback(q,mark){
   var view=watchPlaylistScope();
-  if(!q||!view||view.videoId!==q.current||view.id.slice(2)!==q.playlistId
-    ||!m||m!==visiblePlaylistVideo()||m.paused||m.ended||!(m.readyState>=2)
-    ||typeof m.currentSrc!=="string"||!m.currentSrc)return false;
-  // The watch hash can move before the player demotes its old visible video.
-  // A fresh playing event on that exact retired source isn't the successor.
-  if(isRetiredPlaylistMedia(q,m)||evt&&evt.isTrusted!==true)return false;
-  var stamp=evt&&Number(evt.timeStamp);
-  q.activeMedia={id:view.videoId,element:m,source:m.currentSrc,stamp:Number.isFinite(stamp)&&stamp>0?stamp:null};
+  if(!q||!mark||!view||view.videoId!==q.current||view.id.slice(2)!==q.playlistId||mark.id!==view.videoId
+    ||mark.element!==visiblePlaylistVideo()||mark.element.paused||mark.element.ended||!(mark.element.readyState>=2)
+    ||mark.source!==mark.element.currentSrc||isRetiredPlaylistMedia(q,mark.element))return false;
+  q.activeMedia=mark;
   return true;
 }
-function retirePlaylistMedia(q){
-  var old=q.activeMedia;if(!old)return;
-  // Keep ownership for any earlier element still alive without retaining the element.
+function retirePlaylistMedia(q,previous){
+  var old=previous||q.activeMedia;if(!old)return;
+  // Do not retain a superseded DOM element after its real context drops it.
   if(!q.retiredMedia)q.retiredMedia=new WeakMap();
   q.retiredMedia.set(old.element,old.source);
 }
@@ -531,9 +543,11 @@ async function toggleWatchPlaylistShuffle(){
     var remaining=ids.filter(function(id){return id!==v.videoId&&ok(id)});
     if(!remaining.length)return false;
     S.shuffleQueue={context:t.context,playlistId:v.id.slice(2),current:v.videoId,ids:shuffleOrder(remaining)};
-    var current=visiblePlaylistVideo();
-    // Toggling while already playing does not necessarily emit another playing event.
-    if(current)ownPlaylistPlayback(S.shuffleQueue,current,null);
+    var current=lookupPlaylistMedia(visiblePlaylistVideo());
+    // A stable playing source need not emit another event when toggled. A
+    // known predecessor from normal mode must not inherit the new watch.
+    if(current&&current.id!==v.videoId)retirePlaylistMedia(S.shuffleQueue,current);
+    else if(current)ownPlaylistPlayback(S.shuffleQueue,current);
     return true;
   }catch(e){return false}
   finally{if(S.shuffleLoading===t)S.shuffleLoading=null}
@@ -604,8 +618,9 @@ function installShuffleControls(){
   });
   installShuffleResolver();
   d.addEventListener("playing",function(e){
+    var mark=witnessPlaylistPlaying(watchPlaylistScope(),e.target,e);
     var active=activeWatchShuffle();
-    if(active&&active.view.videoId===active.q.current)ownPlaylistPlayback(active.q,e.target,e);
+    if(active&&mark)ownPlaylistPlayback(active.q,mark);
   },true);
   d.addEventListener("ended",function(e){
     var active=activeWatchShuffle(),m=e.target;
