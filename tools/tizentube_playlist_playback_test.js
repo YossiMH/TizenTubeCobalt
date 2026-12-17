@@ -212,6 +212,7 @@ const tests={
             engagementActions:[{type:'TRANSPORT_CONTROLS_BUTTON_TYPE_COMMENTS',button:{buttonRenderer:{}}},
               {type:'TRANSPORT_CONTROLS_BUTTON_TYPE_ADD_TO_PLAYLIST',button:{buttonRenderer:{}}}]}};
           this.ea=()=>b(this.props.data.engagementActions,!!this.props.liveStreamOfflineSlateRenderer);
+          this.za=class { constructor(props){this.props=props} read(){return this.props.data.engagementActions} };
         }
       };
     }

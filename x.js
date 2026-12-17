@@ -577,7 +577,7 @@ function wirePlaylistPresentationInstance(instance){
   if(!obj(instance)||playlistPresentationInstances.has(instance))return instance;
   try{
     var methods=Object.keys(instance).filter(function(k){
-      var p=Object.getOwnPropertyDescriptor(instance,k),fn=p&&p.value;return typeof fn==="function"&&/props\.data\.engagementActions\b/.test(Function.prototype.toString.call(fn));
+      var p=Object.getOwnPropertyDescriptor(instance,k),fn=p&&p.value;if(typeof fn!=="function")return false;var src=Function.prototype.toString.call(fn);return !/^\s*class(?:\s|\{)/.test(src)&&/props\.data\.engagementActions\b/.test(src);
     });
     if(methods.length!==1)return instance;
     var key=methods[0],original=instance[key];
