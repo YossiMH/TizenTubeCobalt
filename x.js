@@ -419,7 +419,11 @@ function installShuffleResolver(){
         var active=activeWatchShuffle();
         if(active){
           if(active.view.videoId!==active.q.current)return true;
-          if(playNextShuffled()||finishWatchShuffle(active.q))return true;
+          if(playNextShuffled())return true;
+          if(finishWatchShuffle(active.q)){
+            rememberConsumedPlaylistCompletion(active.q.activeMedia);
+            return true;
+          }
         }
       }
       return original.apply(this,arguments);
@@ -635,7 +639,23 @@ function installPlaylistPresentation(){
     return true;
   }catch(e){return false}
 }
-var playlistNativeVideos=new WeakSet();
+var playlistNativeVideos=new WeakSet(),consumedPlaylistCompletions=new WeakMap();
+function rememberConsumedPlaylistCompletion(owner){
+  if(owner&&owner.element&&owner.source===owner.element.currentSrc){
+    var m=owner.element;
+    consumedPlaylistCompletions.set(m,{source:owner.source,position:m.currentTime,finished:m.ended===true});
+  }
+}
+function resetConsumedPlaylistCompletion(e){
+  var m=e&&e.target;
+  if(!m||e.isTrusted!==true||!consumedPlaylistCompletions.has(m))return;
+  var prior=consumedPlaylistCompletions.get(m);
+  // A genuine late rebuffer on the old video is not a new generation.
+  // On a still-running manual exit only a reload, seek or new source proves restart.
+  if(prior.source!==m.currentSrc||e.type==="emptied"||e.type==="seeking"&&m.seeking===true
+    ||e.type==="playing"&&prior.finished&&!m.paused&&!m.ended&&Number.isFinite(prior.position)&&m.currentTime<prior.position)
+    consumedPlaylistCompletions.delete(m);
+}
 function bindNativePlaylistVideo(){
   var view=watchPlaylistScope(),m=visiblePlaylistVideo();
   if(!view||!watchShuffleAvailable(view)||!m||playlistNativeVideos.has(m)||typeof m.addEventListener!=="function")return false;
@@ -644,9 +664,12 @@ function bindNativePlaylistVideo(){
   m.addEventListener("playing",onPlaylistPlaying,true);
   m.addEventListener("ended",onPlaylistEnded,true);
   m.addEventListener("timeupdate",onPlaylistTerminalTimeUpdate,true);
+  m.addEventListener("seeking",resetConsumedPlaylistCompletion,true);
+  m.addEventListener("emptied",resetConsumedPlaylistCompletion,true);
   playlistNativeVideos.add(m);return true;
 }
 function onPlaylistPlaying(e){
+    resetConsumedPlaylistCompletion(e);
     var mark=witnessPlaylistPlaying(watchPlaylistScope(),e.target,e);
     var active=activeWatchShuffle();
     if(active&&mark)ownPlaylistPlayback(active.q,mark);
@@ -661,15 +684,27 @@ function onPlaylistTerminalTimeUpdate(e){
   onPlaylistEnded(e);
 }
 function onPlaylistEnded(e){
-    var active=activeWatchShuffle(),m=e.target;
-    if(!active||e.isTrusted!==true||!m||m.ended!==true||String(m.tagName).toUpperCase()!=="VIDEO")return;
+    var m=e.target;
+    if(e.isTrusted!==true||!m||m.ended!==true||String(m.tagName).toUpperCase()!=="VIDEO")return;
+    // After the last shuffled video the application has already returned to
+    // browse and discarded its queue. The same terminal event pair must not
+    // hand control to stock autoplay between those transitions.
+    var consumed=consumedPlaylistCompletions.get(m);
+    if(consumed){
+      if(consumed.source===m.currentSrc){e.stopImmediatePropagation();return}
+      consumedPlaylistCompletions.delete(m);
+    }
+    var active=activeWatchShuffle();if(!active)return;
     var q=active.q,owner=q.activeMedia,time=Number(e.timeStamp);
     // A trusted native event on a retired element must neither advance our
     // queue nor fall through to native autoplay for the current clip.
     if(isRetiredPlaylistMedia(q,m)&&!matchesPlaylistMedia(owner,m)){e.stopImmediatePropagation();return}
     if(!matchesPlaylistMedia(owner,m)||owner.id!==q.current||active.view.videoId!==q.current||m!==visiblePlaylistVideo())return;
     if(owner.stamp!==null&&Number.isFinite(time)&&time>0&&time<owner.stamp){e.stopImmediatePropagation();return}
-    if(playNextShuffled()||finishWatchShuffle(q))e.stopImmediatePropagation();
+    if(playNextShuffled()||finishWatchShuffle(q)){
+      rememberConsumedPlaylistCompletion(owner);
+      e.stopImmediatePropagation();
+    }
 
 }
 function installShuffleControls(){
@@ -681,6 +716,8 @@ function installShuffleControls(){
   installShuffleResolver();
   d.addEventListener("playing",onPlaylistPlaying,true);
   d.addEventListener("ended",onPlaylistEnded,true);
+  d.addEventListener("seeking",resetConsumedPlaylistCompletion,true);
+  d.addEventListener("emptied",resetConsumedPlaylistCompletion,true);
   bindNativePlaylistVideo();
   if(w.addEventListener)w.addEventListener('hashchange',function(){
     if(!openResults||openResults.hash!==w.location.hash)forgetResults();

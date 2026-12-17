@@ -11,7 +11,7 @@ const otherList = 'PLSynthetic_02';
 const ids = ['fixture0001','fixture0002','fixture0003','fixture0004'];
 const blocked = 'blocked0001';
 const context = {client:{clientName:'TVHTML5'}};
-const names = ['header-identity','in-player-toggle','scope-safety','native-next','native-next-boundaries','native-player-control','mounted-cobalt-native-player-control','direct-video-media-events','terminal-timeupdate-before-autonav','retired-media-ended','older-retired-media-ended','retired-media-late-playing','toggle-after-native-next-before-media','enable-on-playing-video'];
+const names = ['header-identity','in-player-toggle','scope-safety','native-next','native-next-boundaries','native-player-control','mounted-cobalt-native-player-control','direct-video-media-events','terminal-timeupdate-before-autonav','terminal-duplicate-after-queue-exhaustion','retired-media-ended','older-retired-media-ended','retired-media-late-playing','toggle-after-native-next-before-media','enable-on-playing-video'];
 if (!process.argv[3]) {
   const spawn = require('node:child_process').spawnSync;
   for (const name of names) {
@@ -272,6 +272,66 @@ const tests={
     assert(completion.stopped);
     v.report('ended',{target:v,timeStamp:150,isTrusted:true,stopImmediatePropagation(){}});
     assert.equal(commands.length,count+1,'the following normal ended event cannot duplicate completion');
+  },
+  'terminal-duplicate-after-queue-exhaustion':async()=>{
+    async function exhaust(){
+      await begin();
+      for(let i=1;i<ids.length;i++)nativeNext();
+      const clip=current().videoId,v=readyMedia(clip);
+      hashSettled();
+      v.duration=61;v.currentTime=61;v.ended=true;v.seeking=false;
+      const count=commands.length;
+      const e={target:v,timeStamp:180,isTrusted:true,stopImmediatePropagation(){this.stopped=true}};
+      v.report('timeupdate',e);
+      assert(e.stopped&&S.shuffleQueue===null);
+      assert.deepEqual(commands.at(-1),{browseEndpoint:{browseId:'VL'+list}});
+      assert.equal(commands.length,count+1);
+      location.hash='#/browse?c=VL'+list;hashSettled();
+      return {v,clip,count:commands.length};
+    }
+    const endEvent=v=>({target:v,timeStamp:200,isTrusted:true,stopImmediatePropagation(){this.stopped=true}});
+    const x=await exhaust();
+    x.v.seeking=true;
+    x.v.report('seeking',{target:x.v,type:'seeking',isTrusted:false});
+    x.v.seeking=false;
+    const late=endEvent(x.v);x.v.report('ended',late);
+    assert(late.stopped,'already consumed last clip must not hand off on a late real ended');
+    emit('ended',late);
+    assert.equal(commands.length,x.count,'all late deliveries leave playlist browse unchanged');
+    const different=await exhaust();
+    const replacement=ids.find(id=>id!==different.clip);
+    setRoute(replacement,list);hashSettled();
+    different.v.currentSrc='https://media.invalid/'+replacement;
+    const next=endEvent(different.v); different.v.report('ended',next);
+    assert(!next.stopped,'a genuinely different source on the same element still belongs to native stock');
+    const restart=await exhaust();
+    setRoute(restart.clip,list);hashSettled();
+    restart.v.ended=false; restart.v.currentTime=3; restart.v.seeking=true;
+    restart.v.report('seeking',{target:restart.v,type:'seeking',isTrusted:true});
+    restart.v.seeking=false;restart.v.ended=true;restart.v.currentTime=61;
+    const restartEnd=endEvent(restart.v); restart.v.report('ended',restartEnd);
+    assert(!restartEnd.stopped,'same source with a genuine seek/restart is a new stock playback generation');
+    assert.equal(commands.length,restart.count);
+    const replay=await exhaust();
+    setRoute(replay.clip,list);hashSettled();
+    replay.v.ended=false;replay.v.currentTime=0.26;
+    replay.v.report('playing',{target:replay.v,type:'playing',isTrusted:true,timeStamp:220});
+    replay.v.ended=true;replay.v.currentTime=61;
+    const replayEnd=endEvent(replay.v);replay.v.report('ended',replayEnd);
+    assert(!replayEnd.stopped,'trusted same-source playback from the beginning is not the prior completion');
+    assert.equal(commands.length,replay.count);
+    await begin();
+    for(let i=1;i<ids.length;i++)nativeNext();
+    const manual=readyMedia(current().videoId);
+    hashSettled();
+    nativeNext();
+    assert.deepEqual(commands.at(-1),{browseEndpoint:{browseId:'VL'+list}});
+    location.hash='#/browse?c=VL'+list;hashSettled();
+    manual.duration=61;manual.currentTime=12;
+    manual.report('playing',{target:manual,type:'playing',isTrusted:true,timeStamp:200});
+    manual.ended=true;manual.currentTime=61;
+    const manualLate=endEvent(manual);manual.report('ended',manualLate);
+    assert(manualLate.stopped,'the final clip was explicitly left via native Next, so its delayed ending must not autoplay');
   },
   'retired-media-ended':async()=>{
     await begin();
