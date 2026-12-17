@@ -1,0 +1,119 @@
+'use strict';
+// Playlist behavior contract through the TV command dispatcher.
+// Fixtures use public-shape synthetic IDs and never contact a device/account.
+// Actual Android playback receipts belong to the separate live integration suite.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const source = process.argv[2] ? path.resolve(process.argv[2]) : require.resolve('../x.js');
+const mod = require(source);
+const list = 'PLSynthetic_01';
+const otherList = 'PLSynthetic_02';
+const ids = ['fixture0001','fixture0002','fixture0003','fixture0004'];
+const blocked = 'blocked0001';
+const context = {client:{clientName:'TVHTML5'}};
+const names = ['header-identity','in-player-toggle','scope-safety'];
+if (!process.argv[3]) {
+  const spawn = require('node:child_process').spawnSync;
+  for (const name of names) {
+    const result = spawn(process.execPath, [__filename, source, name], {stdio:'inherit'});
+    if (result.status !== 0) process.exit(result.status || 1);
+  }
+  process.exit(0);
+}
+const handlers = new Map();
+const commands = [];
+const oldTimers = [global.setTimeout,global.setInterval];
+global.setTimeout=(...args)=>oldTimers[0](...args).unref();
+global.setInterval=(...args)=>oldTimers[1](...args).unref();
+const dispatcher = {
+  resolveCommand(cmd) {
+    commands.push(cmd);
+    const e=cmd.watchEndpoint;
+    if(e?.videoId) setRoute(e.videoId,e.playlistId||'');
+    return true;
+  },
+};
+globalThis.location = new URL('https://www.youtube.com/tv#/browse?c=VL'+list);
+globalThis._yttv={one:{instance:dispatcher}};
+globalThis.document={
+  hidden:false,readyState:'complete',body:null,documentElement:null,
+  querySelectorAll(){return []},querySelector(){return null},
+  addEventListener(name,fn){handlers.set(name,[...(handlers.get(name)||[]),fn])},
+};
+globalThis.addEventListener=()=>{};
+globalThis.fetch=async()=>{throw new Error('fixture must not issue network traffic');};
+const S = mod.state;
+Object.assign(S,{ready:true,loggedIn:true,lastLoggedIn:true,ctx:context});
+for(const id of ids) S.liked.add(id);
+S.shuffleControls.add('VL'+list);
+S.completePlaylists.add('VL'+list);
+S.playlistMembers.set('VL'+list,new Set([ids[0],blocked,...ids.slice(1)]));
+function setRoute(id,p){location.hash='#/watch?v='+id+(p?'&list='+p:'');}
+function emit(name,event){for(const f of handlers.get(name)||[])f(event);}
+function current(){return commands.at(-1)?.watchEndpoint;}
+function nativeControl(action){return dispatcher.resolveCommand({signalAction:{customAction:{action}}});}
+async function begin() {
+  location.hash='#/browse?c=VL'+list;
+  Math.random=()=>0;
+  assert.equal(await mod.startPlaylistShuffle('VL'+list),true);
+  assert(ids.includes(current().videoId),'launch must pick an allowed current-playlist member');
+}
+const tests={
+  'header-identity':async()=>{
+    await begin();
+    assert.equal(current().playlistId,list,'a shuffled start must use the selected native playlist ID, not a bare video');
+    assert.equal(current().index,undefined,'never guess the native list index from filtered order');
+    const prev=current().videoId;
+    emit('ended',{target:{tagName:'VIDEO',ended:true},stopImmediatePropagation(){}});
+    assert.notEqual(current().videoId,prev,'natural end advances to another allowed member');
+    assert.equal(current().playlistId,list,'natural end keeps native playlist context');
+  },
+  'in-player-toggle':async()=>{
+    setRoute(ids[1],list);
+    nativeControl('TT_APPROVED_SHUFFLE_TOGGLE');
+    await new Promise(setImmediate);
+    assert(S.shuffleQueue&&S.shuffleQueue.current===ids[1],'must enable from the current member without replay');
+    assert.equal(commands.filter(c=>c.watchEndpoint).length,0,'enable must not navigate or switch the clip');
+    nativeControl('TT_APPROVED_SHUFFLE_TOGGLE');
+    await new Promise(setImmediate);
+    assert(!S.shuffleQueue,'disable hands normal ordering back');
+    assert.equal(commands.filter(c=>c.watchEndpoint).length,0,'disable must not navigate or switch the clip');
+    assert.equal(location.hash,'#/watch?v='+ids[1]+'&list='+list);
+  },
+  'scope-safety':async()=>{
+    setRoute(blocked,list);
+    nativeControl('TT_APPROVED_SHUFFLE_TOGGLE');
+    await new Promise(setImmediate);
+    assert(!S.shuffleQueue);
+    setRoute(ids[1],list);
+    S.morningStartupLease={deadline_ms:Date.now()+30000,deadline_elapsed:performance.now()+30000};
+    nativeControl('TT_APPROVED_SHUFFLE_TOGGLE');
+    await new Promise(setImmediate);
+    assert(!S.shuffleQueue,'morning startup must win');
+    S.morningStartupLease=null;
+    S.schoolBannerLease={deadline_ms:Date.now()+30000,deadline_elapsed:performance.now()+30000,active:true};
+    nativeControl('TT_APPROVED_SHUFFLE_TOGGLE');
+    await new Promise(setImmediate);
+    assert(!S.shuffleQueue,'school reminder must win');
+    S.schoolBannerLease=null;
+    setRoute(ids[1],list);
+    nativeControl('TT_APPROVED_SHUFFLE_TOGGLE');
+    setRoute(ids[2],otherList);
+    await new Promise(setImmediate);
+    assert(!S.shuffleQueue,'late readiness cannot cross a route/list change');
+    setRoute(ids[1],list);
+    nativeControl('TT_APPROVED_SHUFFLE_TOGGLE');
+    nativeControl('TT_APPROVED_SHUFFLE_TOGGLE');
+    await new Promise(setImmediate);
+    assert(!S.shuffleQueue,'second request cancels an in-flight opt-in');
+    assert.equal(commands.filter(c=>c.watchEndpoint).length,0);
+  },
+};
+async function main() {
+  const t=process.argv[3] || 'header-identity';
+  assert(names.includes(t));
+  mod.install();
+  await tests[t]();
+  console.log(t+': passed');
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

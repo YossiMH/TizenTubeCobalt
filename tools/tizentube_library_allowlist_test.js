@@ -527,7 +527,7 @@ const tests = {
       assert.strictEqual(mod.installShuffleResolver(),true);
       assert.strictEqual(second.resolveCommand(command),true,'the visible handler must own Shuffle');
       await Promise.resolve();await Promise.resolve();
-      assert.deepStrictEqual(newCalls,[{watchEndpoint:{videoId:target}}]);
+      assert.deepStrictEqual(newCalls,[{watchEndpoint:{videoId:target,playlistId:id.slice(2)}}]);
       assert.strictEqual(first.resolveCommand(command),true,'a retired handler may not start a second playback');
       await Promise.resolve();await Promise.resolve();
       assert.strictEqual(newCalls.length,1);
@@ -537,7 +537,7 @@ const tests = {
       assert.strictEqual(mod.installShuffleResolver(),true);
       assert.strictEqual(first.resolveCommand(command),true);
       await Promise.resolve();await Promise.resolve();
-      assert.deepStrictEqual(oldCalls[1],{watchEndpoint:{videoId:target}});
+      assert.deepStrictEqual(oldCalls[1],{watchEndpoint:{videoId:target,playlistId:id.slice(2)}});
       assert.strictEqual(newCalls.length,1);
       globalThis._yttv={};
       assert.strictEqual(mod.installShuffleResolver(),false);
