@@ -11,7 +11,7 @@ const otherList = 'PLSynthetic_02';
 const ids = ['fixture0001','fixture0002','fixture0003','fixture0004'];
 const blocked = 'blocked0001';
 const context = {client:{clientName:'TVHTML5'}};
-const names = ['header-identity','in-player-toggle','scope-safety','native-next','native-next-boundaries','native-player-control','retired-media-ended','older-retired-media-ended','retired-media-late-playing','toggle-after-native-next-before-media','enable-on-playing-video'];
+const names = ['header-identity','in-player-toggle','scope-safety','native-next','native-next-boundaries','native-player-control','mounted-cobalt-native-player-control','direct-video-media-events','terminal-timeupdate-before-autonav','retired-media-ended','older-retired-media-ended','retired-media-late-playing','toggle-after-native-next-before-media','enable-on-playing-video'];
 if (!process.argv[3]) {
   const spawn = require('node:child_process').spawnSync;
   for (const name of names) {
@@ -22,7 +22,7 @@ if (!process.argv[3]) {
 }
 const handlers = new Map();
 const commands = [];
-let holdWatchRoute=false, primaryMedia=null; const winHandlers=new Map();
+let holdWatchRoute=false, primaryMedia=null,mountedActions=[]; const winHandlers=new Map();
 const oldTimers = [global.setTimeout,global.setInterval];
 global.setTimeout=(...args)=>oldTimers[0](...args).unref();
 global.setInterval=(...args)=>oldTimers[1](...args).unref();
@@ -38,7 +38,7 @@ globalThis.location = new URL('https://www.youtube.com/tv#/browse?c=VL'+list);
 globalThis._yttv={one:{instance:dispatcher}};
 globalThis.document={
   hidden:false,readyState:'complete',body:null,documentElement:null,
-  querySelectorAll(sel){return sel==='video'&&primaryMedia?[primaryMedia]:[]},querySelector(){return null},
+  querySelectorAll(sel){return sel==='video'&&primaryMedia?[primaryMedia]:sel==='ytlr-player-actions-container'?mountedActions:[]},querySelector(){return null},
   addEventListener(name,fn){handlers.set(name,[...(handlers.get(name)||[]),fn])},
 };
 globalThis.addEventListener=(name,fn)=>winHandlers.set(name,[...(winHandlers.get(name)||[]),fn]);
@@ -51,7 +51,15 @@ S.completePlaylists.add('VL'+list);
 S.playlistMembers.set('VL'+list,new Set([ids[0],blocked,...ids.slice(1)]));
 function setRoute(id,p){location.hash='#/watch?v='+id+(p?'&list='+p:'');}
 function emit(name,event){for(const f of handlers.get(name)||[])f(event);}
-function readyMedia(id){const v={tagName:'VIDEO',isConnected:true,readyState:4,paused:false,ended:false,currentSrc:'https://media.invalid/'+id,getBoundingClientRect(){return {width:960,height:540}}}; primaryMedia=v;emit('playing',{target:v,isTrusted:true,timeStamp:100});return v;}
+function readyMedia(id,notify=true){
+  const listeners=new Map();
+  const v={tagName:'VIDEO',isConnected:true,readyState:4,paused:false,ended:false,currentSrc:'https://media.invalid/'+id,
+    getBoundingClientRect(){return {width:960,height:540}},
+    addEventListener(name,fn){listeners.set(name,[...(listeners.get(name)||[]),fn]);},
+    report(name,e){for(const f of listeners.get(name)||[])f(e);}
+  };
+  primaryMedia=v;if(notify)emit('playing',{target:v,isTrusted:true,timeStamp:100});return v;
+}
 function ended(media){media.ended=true;const r={target:media,isTrusted:true,stopImmediatePropagation(){this.stopped=true;}};emit('ended',r);return r;}
 function current(){return commands.at(-1)?.watchEndpoint;}
 function nativeControl(action){return dispatcher.resolveCommand({signalAction:{customAction:{action}}});}
@@ -194,6 +202,76 @@ const tests={
     setRoute(ids[1],list);
     S.schoolBannerLease={deadline_ms:Date.now()+30000,deadline_elapsed:performance.now()+30000,active:true};
     assert.equal(v.getEngagement().length,1,'the school reminder must take priority');
+  },
+  'mounted-cobalt-native-player-control':async()=>{
+    function liveShape(){
+      const b=(rows,offline)=>offline?[]:rows.slice();
+      return new class {
+        constructor(){
+          this.props={data:{skipNextButton:{text:{simpleText:'Next'},command:{signalAction:{signal:'PLAYER_PLAY_NEXT'}}},
+            engagementActions:[{type:'TRANSPORT_CONTROLS_BUTTON_TYPE_COMMENTS',button:{buttonRenderer:{}}},
+              {type:'TRANSPORT_CONTROLS_BUTTON_TYPE_ADD_TO_PLAYLIST',button:{buttonRenderer:{}}}]}};
+          this.ea=()=>b(this.props.data.engagementActions,!!this.props.liveStreamOfflineSlateRenderer);
+        }
+      };
+    }
+    const actual=liveShape();
+    mountedActions=[{isConnected:true,__instance:actual},{isConnected:true,__instance:liveShape()}];
+    setRoute(ids[1],list);readyMedia(ids[1]);hashSettled();
+    assert.equal(actual.ea().length,2,'never wire two ambiguous competing player instances');
+    mountedActions.pop();hashSettled();
+    const native=actual.ea();assert.equal(native.length,3,'actual mounted instance gets the Shuffle button without an exported constructor');
+    assert.equal(actual.props.data.engagementActions.length,2,'do not mutate the original native action data');
+    const command=native[2].button.buttonRenderer.command;
+    assert.deepEqual(command,{signalAction:{customAction:{action:'TT_APPROVED_SHUFFLE_TOGGLE'}}});
+    assert.equal(native[2].button.buttonRenderer.navigationEndpoint,undefined,'use deployed TV button command shape');
+    assert.equal(native[2].button.buttonRenderer.text.simpleText,'Turn shuffle on');
+    dispatcher.resolveCommand(command);await new Promise(setImmediate);
+    assert.equal(S.shuffleQueue?.current,ids[1]);
+    assert.equal(actual.ea()[2].button.buttonRenderer.text.simpleText,'Turn shuffle off');
+    dispatcher.resolveCommand(command);await new Promise(setImmediate);
+    assert.equal(S.shuffleQueue,null);
+    assert.equal(actual.ea()[2].button.buttonRenderer.text.simpleText,'Turn shuffle on');
+    assert.equal(commands.filter(c=>c.watchEndpoint).length,0,'toggle does not reset current playback');
+    S.schoolBannerLease={deadline_ms:Date.now()+30000,deadline_elapsed:performance.now()+30000,active:true};
+    assert.equal(actual.ea().length,2,'school-mode bypasses Shuffle presentation');
+  },
+  'direct-video-media-events':async()=>{
+    await begin();
+    const currentId=current().videoId;
+    const v=readyMedia(currentId,false);
+    hashSettled();  // Selected video is mounted and undergoes the existing view hook.
+    v.report('playing',{target:v,timeStamp:100,isTrusted:true});
+    assert.equal(S.shuffleQueue.activeMedia?.id,currentId,'native trusted playing directly on actual element is enough');
+    const count=commands.length;
+    v.ended=true;
+    const synthetic={target:v,timeStamp:101,isTrusted:false,stopImmediatePropagation(){throw Error('synthetic direct media event intercepted')}};
+    v.report('ended',synthetic);
+    assert.equal(commands.length,count,'synthetic directly delivered ended must not advance');
+    const finished={target:v,timeStamp:160,isTrusted:true,stopImmediatePropagation(){this.stopped=true}};
+    v.report('ended',finished);
+    assert.equal(commands.length,count+1,'native direct ended without document callback advances once');
+    assert.equal(finished.stopped,true);
+    emit('ended',finished);
+    assert.equal(commands.length,count+1,'same outward event reaching document cannot advance twice');
+  },
+  'terminal-timeupdate-before-autonav':async()=>{
+    await begin();
+    const currentId=current().videoId,v=readyMedia(currentId);
+    hashSettled();
+    const count=commands.length;
+    v.duration=60;v.currentTime=59.99;v.seeking=false;
+    function time(trusted=true){const e={target:v,timeStamp:140,isTrusted:trusted,stopImmediatePropagation(){this.stopped=true}};v.report('timeupdate',e);return e;}
+    assert(!time().stopped);assert.equal(commands.length,count,'near end is not any proof of a finish');
+    v.currentTime=60;v.ended=true;v.seeking=true;
+    assert(!time().stopped);assert.equal(commands.length,count,'active seek is not finish');
+    v.seeking=false;
+    assert(!time(false).stopped);assert.equal(commands.length,count,'untrusted update cannot move owned queue');
+    const completion=time();
+    assert.equal(commands.length,count+1,'trusted terminal media state takes the actual shuffle successor before native fallback');
+    assert(completion.stopped);
+    v.report('ended',{target:v,timeStamp:150,isTrusted:true,stopImmediatePropagation(){}});
+    assert.equal(commands.length,count+1,'the following normal ended event cannot duplicate completion');
   },
   'retired-media-ended':async()=>{
     await begin();

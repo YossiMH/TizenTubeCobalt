@@ -557,12 +557,17 @@ function watchShuffleAvailable(v){
   return !!(v&&S.ready&&S.ctx&&libraryAccountCurrent(S.ctx)&&ok(v.videoId)
     &&!morningStartupLeaseLive()&&!schoolBannerLeaseLive()&&activeShuffleResolver());
 }
-function shuffleTransportButton(v){
+function shuffleTransportButton(v,renderer){
   var q=S.shuffleQueue,on=!!(q&&q.playlistId===v.id.slice(2)&&q.current===v.videoId);
   var label=on?"Turn shuffle off":"Turn shuffle on";
-  return {type:"TRANSPORT_CONTROLS_BUTTON_TYPE_SHUFFLE",button:{buttonRenderer:{isDisabled:false,
-    text:{simpleText:label},accessibilityData:{accessibilityData:{label:label}},icon:{iconType:"SHUFFLE"},
-    navigationEndpoint:{signalAction:{customAction:{action:"TT_APPROVED_SHUFFLE_TOGGLE"}}}}}};
+  var endpoint={signalAction:{customAction:{action:"TT_APPROVED_SHUFFLE_TOGGLE"}}};
+  var button={isDisabled:false,text:{simpleText:label},accessibilityData:{accessibilityData:{label:label}},icon:{iconType:"SHUFFLE"}};
+  var next=renderer&&renderer.props&&renderer.props.data&&renderer.props.data.skipNextButton;
+  next=next&&next.buttonRenderer||next;
+  // The mounted TV Player Actions renderer consumes native button command;
+  // keep navigationEndpoint only for verified older renderer shapes.
+  button[next&&obj(next.command)?"command":"navigationEndpoint"]=endpoint;
+  return {type:"TRANSPORT_CONTROLS_BUTTON_TYPE_SHUFFLE",button:{buttonRenderer:button}};
 }
 function wirePlaylistPresentationInstance(instance){
   if(!obj(instance)||playlistPresentationInstances.has(instance))return instance;
@@ -576,16 +581,36 @@ function wirePlaylistPresentationInstance(instance){
       var actions=original.apply(this,arguments),v=watchPlaylistScope();
       if(!Array.isArray(actions)||!watchShuffleAvailable(v))return actions;
       if(actions.some(function(item){return item&&item.type==="TRANSPORT_CONTROLS_BUTTON_TYPE_SHUFFLE"}))return actions;
-      return actions.concat([shuffleTransportButton(v)]);
+      return actions.concat([shuffleTransportButton(v,instance)]);
     };
     playlistPresentationInstances.add(instance);
   }catch(e){}
   return instance;
 }
+function wireMountedPlaylistPresentation(){
+  var d=w.document;
+  if(!d||typeof d.querySelectorAll!=="function")return false;
+  var rows=d.querySelectorAll("ytlr-player-actions-container"),instance=null;
+  for(var j=0;j<rows.length;j++){
+    var element=rows[j],current=element&&element.__instance;
+    if(!current||element.isConnected===false)continue;
+    var data=current.props&&current.props.data;
+    if(!data||!Array.isArray(data.engagementActions)||!obj(data.skipNextButton))continue;
+    if(instance&&instance!==current)return false;
+    instance=current;
+  }
+  if(!instance)return false;
+  wirePlaylistPresentationInstance(instance);
+  return playlistPresentationInstances.has(instance);
+}
 function installPlaylistPresentation(){
   try{
+    if(!watchShuffleAvailable(watchPlaylistScope()))return false;
+    // Cobalt's actual mounted constructor need not be exported in _yttv.
+    bindNativePlaylistVideo();
+    if(wireMountedPlaylistPresentation())return true;
     var r=w._yttv;
-    if(!r||!watchShuffleAvailable(watchPlaylistScope())||typeof Reflect!=="object"||typeof Reflect.construct!=="function")return false;
+    if(!r||typeof Reflect!=="object"||typeof Reflect.construct!=="function")return false;
     if(playlistPresentation&&playlistPresentation.registry===r&&r[playlistPresentation.key]===playlistPresentation.wrapper)return true;
     var now=Date.now();
     if(playlistPresentationProbe&&playlistPresentationProbe.registry===r&&now<playlistPresentationProbe.next)return false;
@@ -610,19 +635,32 @@ function installPlaylistPresentation(){
     return true;
   }catch(e){return false}
 }
-function installShuffleControls(){
-  var d=w.document;if(!d||!d.addEventListener||S.shuffleEvents)return;
-  S.shuffleEvents=true;
-  ['keydown','pointerdown','wheel','input','click','visibilitychange'].forEach(function(name){
-    d.addEventListener(name,forgetResults,true);
-  });
-  installShuffleResolver();
-  d.addEventListener("playing",function(e){
+var playlistNativeVideos=new WeakSet();
+function bindNativePlaylistVideo(){
+  var view=watchPlaylistScope(),m=visiblePlaylistVideo();
+  if(!view||!watchShuffleAvailable(view)||!m||playlistNativeVideos.has(m)||typeof m.addEventListener!=="function")return false;
+  // The actual player handles native completion on a media element. Listen
+  // there too, not only on the document/capture path seen in a browser fixture.
+  m.addEventListener("playing",onPlaylistPlaying,true);
+  m.addEventListener("ended",onPlaylistEnded,true);
+  m.addEventListener("timeupdate",onPlaylistTerminalTimeUpdate,true);
+  playlistNativeVideos.add(m);return true;
+}
+function onPlaylistPlaying(e){
     var mark=witnessPlaylistPlaying(watchPlaylistScope(),e.target,e);
     var active=activeWatchShuffle();
     if(active&&mark)ownPlaylistPlayback(active.q,mark);
-  },true);
-  d.addEventListener("ended",function(e){
+
+}
+function onPlaylistTerminalTimeUpdate(e){
+  // Blink queues terminal timeupdate before pause/ended. Never infer a
+  // finish from proximity, a seek in progress, a resume offset or a timer.
+  var m=e.target;
+  if(e.isTrusted!==true||!m||m.ended!==true||m.seeking!==false
+    ||!Number.isFinite(m.duration)||!(m.duration>0)||!(m.currentTime>=m.duration))return;
+  onPlaylistEnded(e);
+}
+function onPlaylistEnded(e){
     var active=activeWatchShuffle(),m=e.target;
     if(!active||e.isTrusted!==true||!m||m.ended!==true||String(m.tagName).toUpperCase()!=="VIDEO")return;
     var q=active.q,owner=q.activeMedia,time=Number(e.timeStamp);
@@ -632,7 +670,18 @@ function installShuffleControls(){
     if(!matchesPlaylistMedia(owner,m)||owner.id!==q.current||active.view.videoId!==q.current||m!==visiblePlaylistVideo())return;
     if(owner.stamp!==null&&Number.isFinite(time)&&time>0&&time<owner.stamp){e.stopImmediatePropagation();return}
     if(playNextShuffled()||finishWatchShuffle(q))e.stopImmediatePropagation();
-  },true);
+
+}
+function installShuffleControls(){
+  var d=w.document;if(!d||!d.addEventListener||S.shuffleEvents)return;
+  S.shuffleEvents=true;
+  ['keydown','pointerdown','wheel','input','click','visibilitychange'].forEach(function(name){
+    d.addEventListener(name,forgetResults,true);
+  });
+  installShuffleResolver();
+  d.addEventListener("playing",onPlaylistPlaying,true);
+  d.addEventListener("ended",onPlaylistEnded,true);
+  bindNativePlaylistVideo();
   if(w.addEventListener)w.addEventListener('hashchange',function(){
     if(!openResults||openResults.hash!==w.location.hash)forgetResults();
     installPlaylistPresentation();
