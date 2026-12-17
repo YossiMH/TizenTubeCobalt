@@ -6,6 +6,21 @@ Run the no-network playback contract with:
 
 This covers native playlist identity at shuffle start and after a video ends, the native PLAYER_PLAY_NEXT signal, the player-actions renderer and shuffle toggle without restarting the clip, queue exhaustion, and scope/race checks. It deliberately does not claim that the installed TV version renders the action or that its physical Next control reaches the expected dispatcher. Compare the transport and engagement-action shapes with upstream TizenTube's mods/ui/customUI.js before adapting another TV build.
 
+## Optional real browser/media fixture
+
+This harness uses a fresh headless Chromium/Edge profile, a loopback-only server, actual keyboard activation and media playback, and test renderer/navigation shapes. It exercises all seven fixture entry shapes in three modes. It is not evidence that an actual Android TV contains these surfaces. It deliberately expects the baseline to exhibit the previous missing list context and missing player control.
+
+Generate a small, rights-free local video with FFmpeg:
+
+    ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=s=160x90:r=12 -an -t 4 -c:v libvpx-vp9 -threads 1 clip.webm
+
+Save an exact pre-change player script and the candidate script, choose an existing Chromium executable, then run:
+
+    node tools/tizentube_playlist_browser_test.cjs baseline.js candidate.js clip.webm CHROMIUM_PATH PRIVATE_SCRATCH
+
+To isolate a double-advance regression, add `--retired-media-only`: start one video, advance manually to a new visible video, and let the retired video element emit its own real `ended` after the next route is playing. The event must not skip the new video or dispatch again. A second case advances twice, then lets two actual retired media elements independently finish while a third is playing. Neither may hand off to native autoplay.
+
+The scratch directory must already exist. The JSON receipt reports a genuine old-code red and each successful browser-fixture case. No YouTube credentials, access, physical TV, audio output, opening an interactive browser, third-party machine, or automated deployment is required.
 ## Physical run matrix
 
 Find each route in the TV UI. If it feeds the same playlist details page, record that convergence but still prove the entry arrives at that exact list. Do not count a deep link used for setup as a successful search, Home, Library, or channel navigation.

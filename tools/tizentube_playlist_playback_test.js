@@ -11,7 +11,7 @@ const otherList = 'PLSynthetic_02';
 const ids = ['fixture0001','fixture0002','fixture0003','fixture0004'];
 const blocked = 'blocked0001';
 const context = {client:{clientName:'TVHTML5'}};
-const names = ['header-identity','in-player-toggle','scope-safety','native-next','native-next-boundaries','native-player-control'];
+const names = ['header-identity','in-player-toggle','scope-safety','native-next','native-next-boundaries','native-player-control','retired-media-ended','older-retired-media-ended','enable-on-playing-video'];
 if (!process.argv[3]) {
   const spawn = require('node:child_process').spawnSync;
   for (const name of names) {
@@ -22,7 +22,7 @@ if (!process.argv[3]) {
 }
 const handlers = new Map();
 const commands = [];
-let holdWatchRoute=false; const winHandlers=new Map();
+let holdWatchRoute=false, primaryMedia=null; const winHandlers=new Map();
 const oldTimers = [global.setTimeout,global.setInterval];
 global.setTimeout=(...args)=>oldTimers[0](...args).unref();
 global.setInterval=(...args)=>oldTimers[1](...args).unref();
@@ -38,7 +38,7 @@ globalThis.location = new URL('https://www.youtube.com/tv#/browse?c=VL'+list);
 globalThis._yttv={one:{instance:dispatcher}};
 globalThis.document={
   hidden:false,readyState:'complete',body:null,documentElement:null,
-  querySelectorAll(){return []},querySelector(){return null},
+  querySelectorAll(sel){return sel==='video'&&primaryMedia?[primaryMedia]:[]},querySelector(){return null},
   addEventListener(name,fn){handlers.set(name,[...(handlers.get(name)||[]),fn])},
 };
 globalThis.addEventListener=(name,fn)=>winHandlers.set(name,[...(winHandlers.get(name)||[]),fn]);
@@ -51,6 +51,8 @@ S.completePlaylists.add('VL'+list);
 S.playlistMembers.set('VL'+list,new Set([ids[0],blocked,...ids.slice(1)]));
 function setRoute(id,p){location.hash='#/watch?v='+id+(p?'&list='+p:'');}
 function emit(name,event){for(const f of handlers.get(name)||[])f(event);}
+function readyMedia(id){const v={tagName:'VIDEO',isConnected:true,readyState:4,paused:false,ended:false,currentSrc:'https://media.invalid/'+id,getBoundingClientRect(){return {width:960,height:540}}}; primaryMedia=v;emit('playing',{target:v,isTrusted:true,timeStamp:100});return v;}
+function ended(media){media.ended=true;const r={target:media,isTrusted:true,stopImmediatePropagation(){this.stopped=true;}};emit('ended',r);return r;}
 function current(){return commands.at(-1)?.watchEndpoint;}
 function nativeControl(action){return dispatcher.resolveCommand({signalAction:{customAction:{action}}});}
 const nativeNext=()=>dispatcher.resolveCommand({signalAction:{signal:'PLAYER_PLAY_NEXT'}});
@@ -67,7 +69,7 @@ const tests={
     assert.equal(current().playlistId,list,'a shuffled start must use the selected native playlist ID, not a bare video');
     assert.equal(current().index,undefined,'never guess the native list index from filtered order');
     const prev=current().videoId;
-    emit('ended',{target:{tagName:'VIDEO',ended:true},stopImmediatePropagation(){}});
+    ended(readyMedia(prev));
     assert.notEqual(current().videoId,prev,'natural end advances to another allowed member');
     assert.equal(current().playlistId,list,'natural end keeps native playlist context');
   },
@@ -114,6 +116,7 @@ const tests={
   'native-next':async()=>{
     await begin();
     const prev=current().videoId;
+    const beforeMedia=readyMedia(prev);
     holdWatchRoute=true;
     const before=commands.length;
     nativeNext();
@@ -121,7 +124,7 @@ const tests={
     assert.equal(current().playlistId,list);
     const chosen=current().videoId;
     nativeNext();
-    emit('ended',{target:{tagName:'VIDEO',ended:true},stopImmediatePropagation(){}});
+    ended(beforeMedia);
     assert.equal(commands.length,before+1,'one dispatch while the old video is still visible');
     holdWatchRoute=false;
     setRoute(chosen,list);
@@ -191,6 +194,48 @@ const tests={
     setRoute(ids[1],list);
     S.schoolBannerLease={deadline_ms:Date.now()+30000,deadline_elapsed:performance.now()+30000,active:true};
     assert.equal(v.getEngagement().length,1,'the school reminder must take priority');
+  },
+  'retired-media-ended':async()=>{
+    await begin();
+    const previous=readyMedia(current().videoId);
+    nativeNext();
+    hashSettled();
+    const active=readyMedia(current().videoId);
+    const after=commands.length;
+    ended(previous);
+    assert.equal(commands.length,after,'after the new route and actual media settle, old VIDEO ended still must not advance');
+    active.ended=true;
+    emit('ended',{target:active,isTrusted:false,timeStamp:120,stopImmediatePropagation(){}});
+    emit('ended',{target:active,isTrusted:true,timeStamp:98,stopImmediatePropagation(){}});
+    assert.equal(commands.length,after,'synthetic end does not issue a playlist command');
+    const result=ended(active);
+    assert.equal(commands.length,after+1,'the genuine current VIDEO ended still performs one next');
+    assert(result.stopped,'the owned current event must not also invoke native autoplay');
+  },
+  'older-retired-media-ended':async()=>{
+    await begin();
+    const oldest=readyMedia(current().videoId);
+    nativeNext();hashSettled();
+    const previous=readyMedia(current().videoId);
+    nativeNext();hashSettled();
+    const playing=readyMedia(current().videoId);
+    const after=commands.length;
+    assert(ended(oldest).stopped,'after two rapid Next actions, the oldest element must not invoke native autoplay');
+    assert(ended(previous).stopped,'the immediately prior element must also be absorbed');
+    assert.equal(commands.length,after,'neither retired element issues its own watch command');
+    assert(ended(playing).stopped,'the currently owned real ending still advances');
+    assert.equal(commands.length,after+1);
+  },
+  'enable-on-playing-video':async()=>{
+    setRoute(ids[1],list);
+    const v=readyMedia(ids[1]); // Established playback: no subsequent playing event.
+    nativeControl('TT_APPROVED_SHUFFLE_TOGGLE');
+    await new Promise(setImmediate);
+    const next=S.shuffleQueue?.ids[0];
+    assert(next&&next!==ids[1]);
+    assert.equal(commands.filter(c=>c.watchEndpoint).length,0);
+    ended(v);
+    assert.equal(current().videoId,next,'an already playing video can end naturally after toggle on');
   },
 };
 async function main() {

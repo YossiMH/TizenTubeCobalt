@@ -430,6 +430,38 @@ function installShuffleResolver(){
     shuffleKey=firstKey;shuffleResolver=r;shuffleWrapper=wrapped;return true;
   }catch(e){return false}
 }
+function visiblePlaylistVideo(){
+  try{
+    var d=w.document;if(!d||d.hidden||typeof d.querySelectorAll!=="function")return null;
+    var nodes=d.querySelectorAll("video"),found=null;
+    for(var i=0;i<nodes.length;i++){
+      var m=nodes[i];if(m.isConnected===false||typeof m.getBoundingClientRect!=="function")continue;
+      var r=m.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;
+      var c=typeof w.getComputedStyle==="function"?w.getComputedStyle(m):null;
+      if(c&&(c.display==="none"||c.visibility==="hidden"))continue;
+      if(found)return null;
+      found=m;
+    }
+    return found;
+  }catch(e){return null}
+}
+function ownPlaylistPlayback(q,m,evt){
+  var view=watchPlaylistScope();
+  if(!q||!view||view.videoId!==q.current||view.id.slice(2)!==q.playlistId
+    ||!m||m!==visiblePlaylistVideo()||m.paused||m.ended||!(m.readyState>=2)
+    ||typeof m.currentSrc!=="string"||!m.currentSrc)return false;
+  if(evt&&evt.isTrusted!==true)return false;
+  var stamp=evt&&Number(evt.timeStamp);
+  q.activeMedia={id:view.videoId,element:m,source:m.currentSrc,stamp:Number.isFinite(stamp)&&stamp>0?stamp:null};
+  return true;
+}
+function retirePlaylistMedia(q){
+  var old=q.activeMedia;if(!old)return;
+  // Keep ownership for any earlier element still alive without retaining the element.
+  if(!q.retiredMedia)q.retiredMedia=new WeakMap();
+  q.retiredMedia.set(old.element,old.source);
+}
+function matchesPlaylistMedia(owner,media){return !!(owner&&owner.element===media&&owner.source===media.currentSrc)}
 function activeWatchShuffle(){
   var q=S.shuffleQueue,v=watchPlaylistScope();
   return q&&v&&v.id.slice(2)===q.playlistId&&libraryAccountCurrent(q.context)
@@ -451,6 +483,8 @@ function playNextShuffled(){
   while(q.ids.length){
     var v=q.ids.shift();if(!/^[\w-]{11}$/.test(v)||!ok(v))continue;
     q.dispatchFrom=q.current;
+    retirePlaylistMedia(q);
+    q.activeMedia=null;
     q.current=v;
     try{shuffleResolver.resolveCommand({watchEndpoint:{videoId:v,playlistId:q.playlistId}});return true}catch(e){S.shuffleQueue=null;return false}
   }
@@ -492,6 +526,9 @@ async function toggleWatchPlaylistShuffle(){
     var remaining=ids.filter(function(id){return id!==v.videoId&&ok(id)});
     if(!remaining.length)return false;
     S.shuffleQueue={context:t.context,playlistId:v.id.slice(2),current:v.videoId,ids:shuffleOrder(remaining)};
+    var current=visiblePlaylistVideo();
+    // Toggling while already playing does not necessarily emit another playing event.
+    if(current)ownPlaylistPlayback(S.shuffleQueue,current,null);
     return true;
   }catch(e){return false}
   finally{if(S.shuffleLoading===t)S.shuffleLoading=null}
@@ -561,10 +598,20 @@ function installShuffleControls(){
     d.addEventListener(name,forgetResults,true);
   });
   installShuffleResolver();
-  d.addEventListener('ended',function(e){
+  d.addEventListener("playing",function(e){
+    var active=activeWatchShuffle();
+    if(active&&active.view.videoId===active.q.current)ownPlaylistPlayback(active.q,e.target,e);
+  },true);
+  d.addEventListener("ended",function(e){
     var active=activeWatchShuffle(),m=e.target;
-    if(!active||!m||m.ended!==true||String(m.tagName).toUpperCase()!=="VIDEO")return;
-    if(active.view.videoId!==active.q.current||playNextShuffled()||finishWatchShuffle(active.q))e.stopImmediatePropagation();
+    if(!active||e.isTrusted!==true||!m||m.ended!==true||String(m.tagName).toUpperCase()!=="VIDEO")return;
+    var q=active.q,owner=q.activeMedia,time=Number(e.timeStamp);
+    // A trusted native event on a retired element must neither advance our
+    // queue nor fall through to native autoplay for the current clip.
+    if(q.retiredMedia&&q.retiredMedia.get(m)===m.currentSrc&&!matchesPlaylistMedia(owner,m)){e.stopImmediatePropagation();return}
+    if(!matchesPlaylistMedia(owner,m)||owner.id!==q.current||active.view.videoId!==q.current||m!==visiblePlaylistVideo())return;
+    if(owner.stamp!==null&&Number.isFinite(time)&&time>0&&time<owner.stamp){e.stopImmediatePropagation();return}
+    if(playNextShuffled()||finishWatchShuffle(q))e.stopImmediatePropagation();
   },true);
   if(w.addEventListener)w.addEventListener('hashchange',function(){
     if(!openResults||openResults.hash!==w.location.hash)forgetResults();
