@@ -11,7 +11,7 @@ const otherList = 'PLSynthetic_02';
 const ids = ['fixture0001','fixture0002','fixture0003','fixture0004'];
 const blocked = 'blocked0001';
 const context = {client:{clientName:'TVHTML5'}};
-const names = ['header-identity','in-player-toggle','scope-safety'];
+const names = ['header-identity','in-player-toggle','scope-safety','native-next','native-next-boundaries','native-player-control'];
 if (!process.argv[3]) {
   const spawn = require('node:child_process').spawnSync;
   for (const name of names) {
@@ -22,6 +22,7 @@ if (!process.argv[3]) {
 }
 const handlers = new Map();
 const commands = [];
+let holdWatchRoute=false; const winHandlers=new Map();
 const oldTimers = [global.setTimeout,global.setInterval];
 global.setTimeout=(...args)=>oldTimers[0](...args).unref();
 global.setInterval=(...args)=>oldTimers[1](...args).unref();
@@ -29,7 +30,7 @@ const dispatcher = {
   resolveCommand(cmd) {
     commands.push(cmd);
     const e=cmd.watchEndpoint;
-    if(e?.videoId) setRoute(e.videoId,e.playlistId||'');
+    if(e?.videoId&&!holdWatchRoute) setRoute(e.videoId,e.playlistId||'');
     return true;
   },
 };
@@ -40,7 +41,7 @@ globalThis.document={
   querySelectorAll(){return []},querySelector(){return null},
   addEventListener(name,fn){handlers.set(name,[...(handlers.get(name)||[]),fn])},
 };
-globalThis.addEventListener=()=>{};
+globalThis.addEventListener=(name,fn)=>winHandlers.set(name,[...(winHandlers.get(name)||[]),fn]);
 globalThis.fetch=async()=>{throw new Error('fixture must not issue network traffic');};
 const S = mod.state;
 Object.assign(S,{ready:true,loggedIn:true,lastLoggedIn:true,ctx:context});
@@ -52,6 +53,8 @@ function setRoute(id,p){location.hash='#/watch?v='+id+(p?'&list='+p:'');}
 function emit(name,event){for(const f of handlers.get(name)||[])f(event);}
 function current(){return commands.at(-1)?.watchEndpoint;}
 function nativeControl(action){return dispatcher.resolveCommand({signalAction:{customAction:{action}}});}
+const nativeNext=()=>dispatcher.resolveCommand({signalAction:{signal:'PLAYER_PLAY_NEXT'}});
+function hashSettled(){for(const f of winHandlers.get('hashchange')||[]) f();}
 async function begin() {
   location.hash='#/browse?c=VL'+list;
   Math.random=()=>0;
@@ -107,6 +110,87 @@ const tests={
     await new Promise(setImmediate);
     assert(!S.shuffleQueue,'second request cancels an in-flight opt-in');
     assert.equal(commands.filter(c=>c.watchEndpoint).length,0);
+  },
+  'native-next':async()=>{
+    await begin();
+    const prev=current().videoId;
+    holdWatchRoute=true;
+    const before=commands.length;
+    nativeNext();
+    assert(ids.includes(current().videoId)&&current().videoId!==prev);
+    assert.equal(current().playlistId,list);
+    const chosen=current().videoId;
+    nativeNext();
+    emit('ended',{target:{tagName:'VIDEO',ended:true},stopImmediatePropagation(){}});
+    assert.equal(commands.length,before+1,'one dispatch while the old video is still visible');
+    holdWatchRoute=false;
+    setRoute(chosen,list);
+    hashSettled();
+    nativeNext();
+    assert(ids.includes(current().videoId)&&current().videoId!==chosen&&current().videoId!==prev);
+  },
+  'native-next-boundaries':async()=>{
+    setRoute(ids[1],list);
+    const nextSignal={signalAction:{signal:'PLAYER_PLAY_NEXT'}};
+    nativeNext();
+    assert.deepEqual(commands.at(-1),nextSignal,'normal mode uses native Next');
+    await begin();
+    const arbitrary={watchEndpoint:{videoId:ids[0],playlistId:list}};
+    dispatcher.resolveCommand(arbitrary);
+    assert.deepEqual(commands.at(-1),arbitrary,'an explicit tile remains a tile, even within the playlist');
+    hashSettled();
+    await begin();
+    const seen=new Set([current().videoId]);
+    for(let i=1;i<ids.length;i++){
+      nativeNext();
+      assert(ids.includes(current().videoId)&&!seen.has(current().videoId),'no disallowed or repeated member');
+      seen.add(current().videoId);
+    }
+    nativeNext();
+    assert.deepEqual(commands.at(-1),{browseEndpoint:{browseId:'VL'+list}},'queue exhaustion returns to the actual list');
+    assert.equal(S.shuffleQueue,null);
+    await begin();
+    S.schoolBannerLease={deadline_ms:Date.now()+30000,deadline_elapsed:performance.now()+30000,active:true};
+    nativeNext();
+    assert.deepEqual(commands.at(-1),nextSignal,'school-mode native handling stays outside shuffle control');
+  },
+  'native-player-control':async()=>{
+    function PlayerActions() {
+      this.props={data:{engagementActions:[{type:'TRANSPORT_CONTROLS_BUTTON_TYPE_FEATURED_ACTION',native:true}]}};
+      this.getEngagement=function(){return this.props.data.engagementActions;};
+    }
+    function AmbiguousActions() {
+      this.props={data:{engagementActions:[{type:'TRANSPORT_CONTROLS_BUTTON_TYPE_FEATURED_ACTION'}]}};
+      this.foo=function(){return this.props.data.engagementActions;};
+    }
+    const widget=()=>new globalThis._yttv.playerActions();
+    globalThis._yttv.playerActions=PlayerActions;
+    globalThis._yttv.ambiguous=AmbiguousActions;
+    setRoute(ids[1],list);
+    hashSettled();
+    assert.equal(globalThis._yttv.playerActions,PlayerActions,'an ambiguous global renderer must stay untouched');
+    delete globalThis._yttv.ambiguous;
+    globalThis._yttv={...globalThis._yttv};
+    hashSettled();
+    assert.notEqual(globalThis._yttv.playerActions,PlayerActions,'exercise the actual constructor discovery');
+    const v=widget();
+    assert(v instanceof PlayerActions);
+    const controls=v.getEngagement();
+    assert.equal(controls.length,2);
+    assert.deepEqual(controls[0],{type:'TRANSPORT_CONTROLS_BUTTON_TYPE_FEATURED_ACTION',native:true});
+    assert.equal(v.props.data.engagementActions.length,1,'never mutate native controls');
+    assert.equal(controls[1].button.buttonRenderer.accessibilityData.accessibilityData.label,'Turn shuffle on');
+    dispatcher.resolveCommand(controls[1].button.buttonRenderer.navigationEndpoint);
+    await new Promise(setImmediate);
+    assert.equal(v.getEngagement()[1].button.buttonRenderer.text.simpleText,'Turn shuffle off');
+    dispatcher.resolveCommand(v.getEngagement()[1].button.buttonRenderer.navigationEndpoint);
+    await new Promise(setImmediate);
+    assert.equal(v.getEngagement()[1].button.buttonRenderer.text.simpleText,'Turn shuffle on');
+    setRoute(ids[1],'');
+    assert.equal(v.getEngagement().length,1,'never expose a playlist toggle for a standalone video');
+    setRoute(ids[1],list);
+    S.schoolBannerLease={deadline_ms:Date.now()+30000,deadline_elapsed:performance.now()+30000,active:true};
+    assert.equal(v.getEngagement().length,1,'the school reminder must take priority');
   },
 };
 async function main() {

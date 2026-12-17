@@ -7,7 +7,7 @@ var REASON='Only videos you liked or videos from channels you subscribe to are a
 function statusText(){if(S.booting)return'Restricted YouTube - Loading your liked videos and subscriptions...';if(S.loggedIn===true&&(S.errors.length||!S.ready))return'Restricted YouTube - Protecting you: list unavailable, retrying';if(S.ready&&S.loggedIn===true)return'Restricted YouTube - Ready: '+S.liked.size+' liked, '+S.subs.size+' subscribed';if(S.loggedIn===false&&S.ready)return'Restricted YouTube - Signed out: all videos blocked';if(!S.ready)return'Restricted YouTube - Protecting you: list unavailable, retrying';return'Restricted YouTube - Starting...'}
 function addPageStyle(d,id,css){if(!d||!d.createElement)return null;try{if(d.getElementById){var old=d.getElementById(id);if(old)return old}}catch(e){}var st=d.createElement('style');st.id=id;if(st.setAttribute)st.setAttribute('id',id);try{var q=d.querySelector&&d.querySelector('style[nonce],script[nonce]'),n=q&&(q.nonce||(q.getAttribute&&q.getAttribute('nonce')));if(n&&st.setAttribute)st.setAttribute('nonce',n)}catch(e){}st.textContent=css;var r=d.head||d.body||d.documentElement;if(r&&r.appendChild)try{r.appendChild(st)}catch(e){}return st}
 function renderStatus(){var t=statusText(),d=w.document;if(!d||!d.createElement)return t;var e=S.statusEl;if(!e){addPageStyle(d,'tt-allowed-only-style','#tt-allowed-only-status{position:fixed;top:12px;right:12px;z-index:2147483647;padding:8px 12px;border-radius:8px;background:rgba(0,0,0,.82);color:#fff;font:600 18px/1.25 Arial,sans-serif;pointer-events:none;max-width:52vw;white-space:normal;text-align:left;box-shadow:0 2px 8px rgba(0,0,0,.45)}');e=d.createElement('div');S.statusEl=e;e.id='tt-allowed-only-status';if(e.setAttribute){e.setAttribute('id','tt-allowed-only-status');e.setAttribute('role','status')}e.textContent=t;var r=d.body||d.documentElement;if(r&&e.parentNode!==r&&r.appendChild)try{r.appendChild(e)}catch(x){}}else if(e.textContent!==t)e.textContent=t;return t}
-function statusTick(){try{cfg();guard();if(!S.ready&&S.ctx)ensure();renderStatus();pumpMorningHistoryRefresh();pumpMorningStatus();pumpAccountLibrarySync();resultsTick();if(!activeShuffleResolver())installShuffleResolver()}catch(e){}}function watchStatus(){if(S.statusWatcher||typeof w.setInterval!='function')return;S.statusWatcher=w.setInterval(statusTick,1500)}
+function statusTick(){try{cfg();guard();if(!S.ready&&S.ctx)ensure();renderStatus();pumpMorningHistoryRefresh();pumpMorningStatus();pumpAccountLibrarySync();resultsTick();if(!activeShuffleResolver())installShuffleResolver();installPlaylistPresentation()}catch(e){}}function watchStatus(){if(S.statusWatcher||typeof w.setInterval!='function')return;S.statusWatcher=w.setInterval(statusTick,1500)}
 function obj(x){return x&&typeof x=='object'}
 // Internal synchronous visitors only inspect the stack during the call.
 // Reuse it instead of allocating a complete path per field, even for scalars.
@@ -412,6 +412,16 @@ function installShuffleResolver(){
         if(r===shuffleResolver&&wrapped===shuffleWrapper&&activeShuffleResolver())toggleWatchPlaylistShuffle();
         return true;
       }
+      // Same native signal used by the TV transport button, not an arbitrary
+      // watchEndpoint (which may be a deliberate playlist row selection).
+      if(command&&command.signalAction&&command.signalAction.signal==="PLAYER_PLAY_NEXT"
+        &&r===shuffleResolver&&wrapped===shuffleWrapper&&activeShuffleResolver()){
+        var active=activeWatchShuffle();
+        if(active){
+          if(active.view.videoId!==active.q.current)return true;
+          if(playNextShuffled()||finishWatchShuffle(active.q))return true;
+        }
+      }
       return original.apply(this,arguments);
     };
     r.resolveCommand=wrapped;
@@ -420,12 +430,27 @@ function installShuffleResolver(){
     shuffleKey=firstKey;shuffleResolver=r;shuffleWrapper=wrapped;return true;
   }catch(e){return false}
 }
+function activeWatchShuffle(){
+  var q=S.shuffleQueue,v=watchPlaylistScope();
+  return q&&v&&v.id.slice(2)===q.playlistId&&libraryAccountCurrent(q.context)
+    &&!morningStartupLeaseLive()&&!schoolBannerLeaseLive()
+    &&(v.videoId===q.current||v.videoId===q.dispatchFrom)?{q:q,view:v}:null;
+}
+function finishWatchShuffle(q){
+  // A completed shuffled list must not silently restart at the native index
+  // or continue into unrelated recommendations.
+  if(S.shuffleQueue===q)S.shuffleQueue=null;
+  if(!installShuffleResolver())return false;
+  try{shuffleResolver.resolveCommand({browseEndpoint:{browseId:"VL"+q.playlistId}});return true}
+  catch(e){return false}
+}
 function playNextShuffled(){
   var q=S.shuffleQueue;
   if(!q||!libraryAccountCurrent(q.context)||morningStartupLeaseLive()||schoolBannerLeaseLive()){S.shuffleQueue=null;return false}
   if(!installShuffleResolver()){S.shuffleQueue=null;return false}
   while(q.ids.length){
     var v=q.ids.shift();if(!/^[\w-]{11}$/.test(v)||!ok(v))continue;
+    q.dispatchFrom=q.current;
     q.current=v;
     try{shuffleResolver.resolveCommand({watchEndpoint:{videoId:v,playlistId:q.playlistId}});return true}catch(e){S.shuffleQueue=null;return false}
   }
@@ -471,6 +496,64 @@ async function toggleWatchPlaylistShuffle(){
   }catch(e){return false}
   finally{if(S.shuffleLoading===t)S.shuffleLoading=null}
 }
+var playlistPresentation=null,playlistPresentationProbe=null,playlistPresentationInstances=new WeakSet;
+function watchShuffleAvailable(v){
+  return !!(v&&S.ready&&S.ctx&&libraryAccountCurrent(S.ctx)&&ok(v.videoId)
+    &&!morningStartupLeaseLive()&&!schoolBannerLeaseLive()&&activeShuffleResolver());
+}
+function shuffleTransportButton(v){
+  var q=S.shuffleQueue,on=!!(q&&q.playlistId===v.id.slice(2)&&q.current===v.videoId);
+  var label=on?"Turn shuffle off":"Turn shuffle on";
+  return {type:"TRANSPORT_CONTROLS_BUTTON_TYPE_SHUFFLE",button:{buttonRenderer:{isDisabled:false,
+    text:{simpleText:label},accessibilityData:{accessibilityData:{label:label}},icon:{iconType:"SHUFFLE"},
+    navigationEndpoint:{signalAction:{customAction:{action:"TT_APPROVED_SHUFFLE_TOGGLE"}}}}}};
+}
+function wirePlaylistPresentationInstance(instance){
+  if(!obj(instance)||playlistPresentationInstances.has(instance))return instance;
+  try{
+    var methods=Object.keys(instance).filter(function(k){
+      var p=Object.getOwnPropertyDescriptor(instance,k),fn=p&&p.value;return typeof fn==="function"&&/props\.data\.engagementActions\b/.test(Function.prototype.toString.call(fn));
+    });
+    if(methods.length!==1)return instance;
+    var key=methods[0],original=instance[key];
+    instance[key]=function(){
+      var actions=original.apply(this,arguments),v=watchPlaylistScope();
+      if(!Array.isArray(actions)||!watchShuffleAvailable(v))return actions;
+      if(actions.some(function(item){return item&&item.type==="TRANSPORT_CONTROLS_BUTTON_TYPE_SHUFFLE"}))return actions;
+      return actions.concat([shuffleTransportButton(v)]);
+    };
+    playlistPresentationInstances.add(instance);
+  }catch(e){}
+  return instance;
+}
+function installPlaylistPresentation(){
+  try{
+    var r=w._yttv;
+    if(!r||!watchShuffleAvailable(watchPlaylistScope())||typeof Reflect!=="object"||typeof Reflect.construct!=="function")return false;
+    if(playlistPresentation&&playlistPresentation.registry===r&&r[playlistPresentation.key]===playlistPresentation.wrapper)return true;
+    var now=Date.now();
+    if(playlistPresentationProbe&&playlistPresentationProbe.registry===r&&now<playlistPresentationProbe.next)return false;
+    // Scanning a dynamically populated TV registry is bounded on incompatible versions.
+    playlistPresentationProbe={registry:r,next:now+3000};
+    var keys=Object.keys(r).filter(function(k){
+      var p=Object.getOwnPropertyDescriptor(r,k),candidate=p&&p.value;return typeof candidate==="function"&&candidate.prototype
+        &&Function.prototype.toString.call(candidate).indexOf("TRANSPORT_CONTROLS_BUTTON_TYPE_FEATURED_ACTION")>=0;
+    });
+    if(keys.length!==1)return false;
+    var key=keys[0],original=r[key];
+    var wrapper=function(){
+      var args=Array.prototype.slice.call(arguments);
+      var instance=new.target?Reflect.construct(original,args,new.target):original.apply(this,args);
+      return wirePlaylistPresentationInstance(instance);
+    };
+    wrapper.prototype=original.prototype;
+    Object.setPrototypeOf(wrapper,original);
+    r[key]=wrapper;
+    if(r[key]!==wrapper)return false;
+    playlistPresentation={registry:r,key:key,wrapper:wrapper};
+    return true;
+  }catch(e){return false}
+}
 function installShuffleControls(){
   var d=w.document;if(!d||!d.addEventListener||S.shuffleEvents)return;
   S.shuffleEvents=true;
@@ -479,15 +562,19 @@ function installShuffleControls(){
   });
   installShuffleResolver();
   d.addEventListener('ended',function(e){
-    var q=S.shuffleQueue,m=e.target,scope=watchPlaylistScope();
-    if(!q||routeVideoId()!==q.current||scope&&scope.id.slice(2)!==q.playlistId||!m||m.ended!==true||String(m.tagName).toUpperCase()!=='VIDEO')return;
-    if(playNextShuffled())e.stopImmediatePropagation();
+    var active=activeWatchShuffle(),m=e.target;
+    if(!active||!m||m.ended!==true||String(m.tagName).toUpperCase()!=="VIDEO")return;
+    if(active.view.videoId!==active.q.current||playNextShuffled()||finishWatchShuffle(active.q))e.stopImmediatePropagation();
   },true);
   if(w.addEventListener)w.addEventListener('hashchange',function(){
     if(!openResults||openResults.hash!==w.location.hash)forgetResults();
+    installPlaylistPresentation();
     if(S.shuffleLoading&&!shuffleTicketStillCurrent(S.shuffleLoading))S.shuffleLoading=null;
     var q=S.shuffleQueue,watch=watchPlaylistScope();
-    if(q&&(routeVideoId()!==q.current||watch&&watch.id.slice(2)!==q.playlistId))S.shuffleQueue=null;
+    if(q){
+      if(watch&&watch.id.slice(2)===q.playlistId&&watch.videoId===q.current)q.dispatchFrom=null;
+      else if(routeVideoId()!==q.current||watch&&watch.id.slice(2)!==q.playlistId)S.shuffleQueue=null;
+    }
   });
   d.addEventListener('visibilitychange',function(){if(d.hidden){S.shuffleQueue=null;S.shuffleLoading=null}});
 }

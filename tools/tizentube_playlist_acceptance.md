@@ -4,7 +4,7 @@ Run the no-network playback contract with:
 
     node tools/tizentube_playlist_playback_test.js
 
-This covers native playlist identity at shuffle start and after a video ends, the command that toggles the active playlist's shuffle queue without restarting the clip, and scope checks. It deliberately does not claim that a TV surface renders the command or that the physical Next control uses it.
+This covers native playlist identity at shuffle start and after a video ends, the native PLAYER_PLAY_NEXT signal, the player-actions renderer and shuffle toggle without restarting the clip, queue exhaustion, and scope/race checks. It deliberately does not claim that the installed TV version renders the action or that its physical Next control reaches the expected dispatcher. Compare the transport and engagement-action shapes with upstream TizenTube's mods/ui/customUI.js before adapting another TV build.
 
 ## Physical run matrix
 
