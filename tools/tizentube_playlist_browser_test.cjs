@@ -319,7 +319,7 @@ const rows=[];
  assert.equal(second.nativeCount,a2.nativeCount,'neither retired VIDEO dispatched any native action');
  rows.push({mode:'candidate',scenario:'older_retired_video_element',current:a2.id,retiredEnds:second.retiredEnds.slice(earlier)});
  }
- if(!toggleGapOnly){
+ if(!toggleGapOnly&&!raceOnly){
  await route('late-playing-control');
  await key('shuffle');
  const [,preload]=await moving(s=>s.list===playlist&&s.queue,'real old playback prior to next');
@@ -351,7 +351,7 @@ const rows=[];
  await key('next');
  const gap=await wait(s=>s.id===tracks[1]&&s.media.source===base.id&&!s.queue,'native normal Next acknowledges the following watch before attaching its new media');
  await key('toggle');
- const enabled=await wait(s=>s.queue?.current===tracks[1]&&s.media.source===base.id,'enable shuffle while positively known normal predecessor is still visible');
+ const enabled=await wait(s=>s.queue?.current===tracks[1]&&s.media.source===base.id&&s.controls.some(([n,t])=>n==='toggle'&&t==='Turn shuffle off'),'enable shuffle while positively known normal predecessor is still visible');
  assert(enabled.controls.some(([n,t])=>n==='toggle'&&t==='Turn shuffle off'));
  assert.equal(enabled.seekCount,gap.seekCount,'toggle must not seek or replace old playback while waiting');
  await ev('window.H.rebuffer()');
